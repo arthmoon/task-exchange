@@ -21,3 +21,5 @@ exchange:
 logging:
   level:
     ru.exchange: warn
+    # тесты намеренно открывают сбои канала десятки раз: предупреждение об этом в журнале тестов — шум
+    ru.exchange.app.exchange.ChannelService: error

@@ -79,6 +79,8 @@ SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-com
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm load
 ```
 
+В выводе первой команды встречаются две записи уровня ERROR с текстами «Сбой при обращении к внешней системе» и «сбой базы»: это тесты, которые намеренно вызывают сбой и проверяют, что он обработан. Признак успеха — `BUILD SUCCESS` и нули в строках `Failures` и `Errors`.
+
 После сквозных тестов и замера стенд остаётся запущенным на укороченных паузах; вернуть обычный режим: `docker compose down -v && docker compose up --build`.
 
 | Набор | Тестов | Что проверяет |
