@@ -2,7 +2,6 @@ package ru.exchange.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -45,18 +44,18 @@ class ExchangeRulesTest extends IntegrationTest {
     }
 
     @Test
-    void notExecutedRejectedAndCancelledTasksAreNotInReport() {
+    void notExecutedAndRejectedTasksAreNotInReport() {
         String anna = login("initiator1");
+        // задания отправляются по одному, чтобы каждое получило свой заранее заданный ответ
         UUID failed = createTask(anna, "А");
-        UUID rejected = createTask(anna, "Б");
-        external.onSubmit(op -> FakeExternalSystem.ok(op, 1, "RECEIVED"))
-                .onSubmit(op -> FakeExternalSystem.error(Reply.Kind.REJECTED_CONTENT, 422, "нет получателя"));
-        jdbc.sql("update delivery set next_attempt_at = now() - interval '1 second' where task_id = ?")
-                .param(failed).update();
-        worker.runOnce();
+        deliver();
         message(operationId(failed), 2, "FAILED");
+        UUID rejected = createTask(anna, "Б");
+        external.onSubmit(op -> FakeExternalSystem.error(Reply.Kind.REJECTED_CONTENT, 422, "нет получателя"));
+        deliver();
 
-        assertThat(List.of(status(failed), status(rejected))).containsExactlyInAnyOrder("NOT_EXECUTED", "REJECTED");
+        assertThat(status(failed)).isEqualTo("NOT_EXECUTED");
+        assertThat(status(rejected)).isEqualTo("REJECTED");
         assertThat(get("/api/report", anna).body().path("completed").asLong()).isZero();
     }
 

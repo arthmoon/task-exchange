@@ -161,7 +161,7 @@ class ExchangeScenariosIT {
         assertThat(executions(task)).isEqualTo(1);
         // зависшее обращение эмулятор записывает в журнал, только когда оно завершится
         Awaitility.await().atMost(Duration.ofSeconds(20)).until(() -> submits(task).size() >= 2);
-        assertThat(submits(task).get(0).path("outcome").asString()).isEqualTo("FAULT_HANG");
+        assertThat(submits(task)).anyMatch(s -> "FAULT_HANG".equals(s.path("outcome").asString()));
     }
 
     @Test
