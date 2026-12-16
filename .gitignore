@@ -10,3 +10,6 @@ dist/
 .DS_Store
 .env
 app/src/main/resources/static/
+tests.txt
+load.txt
+*.log
