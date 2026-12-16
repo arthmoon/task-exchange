@@ -14,17 +14,21 @@
   header b { font-size:1.05rem; }
   main { max-width:1280px; margin:0 auto; padding:1.25rem 1.5rem; }
   h2 { font-size:1.05rem; margin:0 0 .6rem; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:6px; padding:1rem 1.25rem; margin-bottom:1rem; }
-  .cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:1rem; align-items:start; }
+  .card { min-width:0; overflow-wrap:anywhere; background:#fff; border:1px solid var(--line); border-radius:6px; padding:1rem 1.25rem; margin-bottom:1rem; }
+  .cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr)); gap:1rem; align-items:start; }
   .muted { color:var(--muted); } .small { font-size:.87rem; }
   button { font:inherit; padding:.35rem .8rem; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
   button:hover { border-color:var(--accent); }
   button.active { background:var(--accent); border-color:var(--accent); color:#fff; }
   .scenarios { display:flex; flex-wrap:wrap; gap:.5rem; }
-  label.row { display:flex; gap:.5rem; align-items:baseline; padding:.2rem 0; flex-wrap:wrap; }
+  label.row { display:flex; gap:.25rem .5rem; align-items:baseline; padding:.25rem 0; flex-wrap:wrap; min-width:0; }
+  label.check { flex-wrap:nowrap; }
+  label.check input { flex:none; }
   input[type=number] { font:inherit; width:6rem; padding:.2rem .4rem; border:1px solid var(--line); border-radius:6px; }
-  select { font:inherit; max-width:100%; padding:.2rem .4rem; border:1px solid var(--line); border-radius:6px; }
+  select { font:inherit; flex:1 1 14rem; min-width:0; max-width:100%; padding:.2rem .4rem; border:1px solid var(--line); border-radius:6px; }
   table { width:100%; border-collapse:collapse; }
+  .markers td:first-child { white-space:nowrap; width:1%; }
+  .scroll { overflow-x:auto; }
   th { text-align:left; font-size:.82rem; color:var(--muted); padding:.4rem .6rem; border-bottom:1px solid var(--line); white-space:nowrap; }
   td { padding:.4rem .6rem; border-bottom:1px solid #ece9e3; vertical-align:top; }
   .num { text-align:right; font-variant-numeric:tabular-nums; }
@@ -83,7 +87,7 @@
     <div class="card">
       <h2>Сбой для одного задания</h2>
       <p class="muted small">Впишите метку в поле «Получатель» задания — сбой сработает только для него.</p>
-      <table>
+      <table class="markers">
         <tr><td><code>FAIL-CONTENT</code></td><td>отказ по содержанию при получении</td></tr>
         <tr><td><code>FAIL-TECH</code></td><td>технический отказ при получении</td></tr>
         <tr><td><code>EXEC-FAIL</code></td><td>не исполнено, причина в данных</td></tr>
@@ -99,10 +103,10 @@
   <div class="card">
     <h2>Операции</h2>
     <p class="muted small">Последние 50. Нажмите на строку, чтобы увидеть исполнения, обращения с идентификаторами попыток и отправленные сообщения.</p>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th>Получена</th><th>Идентификатор операции</th><th>Получатель</th><th>Состояние</th><th class="num">Доставок</th><th class="num">Исполнений</th></tr></thead>
       <tbody id="operations"></tbody>
-    </table>
+    </table></div>
   </div>
 </main>
 <script>
@@ -139,7 +143,7 @@ function describe(f) {
   return on.length ? on.join("; ") + (f.remaining > 0 ? " (ещё обращений: " + f.remaining + ")" : "") : "обычный режим, сбоев нет";
 }
 function checkbox([key, label]) {
-  return `<label class="row"><input type="checkbox" data-flag="${key}" ${faults[key] ? "checked" : ""}> ${label}</label>`;
+  return `<label class="row check"><input type="checkbox" data-flag="${key}" ${faults[key] ? "checked" : ""}> ${label}</label>`;
 }
 function renderFaults() {
   $("mode").textContent = describe(faults);
