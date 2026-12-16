@@ -295,7 +295,7 @@ public class TaskRepository {
                                    case when g % 20 = 0 then 'INSUFFICIENT_FUNDS' when g % 33 = 0 then 'INVALID_RECIPIENT' end,
                                    case when g % 20 = 0 then 'Недостаточно средств'
                                         when g % 33 = 0 then 'Получатель не найден' end
-                            from src returning id, created),
+                            from src returning id, created_at as created),
                         del as (
                             insert into delivery (task_id, kind, state, attempts) select id, 'SUBMIT', 'DONE', 0 from ins)
                         insert into task_event (task_id, at, actor, type, message, public)

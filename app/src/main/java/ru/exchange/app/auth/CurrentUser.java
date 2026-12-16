@@ -4,6 +4,11 @@ import ru.exchange.app.common.ApiException;
 
 public record CurrentUser(long id, String login, String displayName, Role role) {
 
+    /** Как пользователь назван в истории и журналах: имя и, для однозначности, логин. */
+    public String actor() {
+        return displayName + " (" + login + ")";
+    }
+
     public boolean is(Role r) {
         return role == r;
     }

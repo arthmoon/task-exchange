@@ -28,7 +28,7 @@ public class UserRepository {
     public void insertIfAbsent(String login, String displayName, Role role, String passwordHash) {
         jdbc.sql("""
                         insert into app_user (login, password_hash, display_name, role) values (?, ?, ?, ?)
-                        on conflict (login) do nothing
+                        on conflict (login) do update set display_name = excluded.display_name
                         """)
                 .params(login, passwordHash, displayName, role.name()).update();
     }

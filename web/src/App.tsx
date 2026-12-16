@@ -5,6 +5,7 @@ import { ChannelBar, ChannelPage } from "./pages/ChannelPage";
 import { Login } from "./pages/Login";
 import { NewTask } from "./pages/NewTask";
 import { Problems } from "./pages/Problems";
+import { ReconcilePage } from "./pages/ReconcilePage";
 import { ReportPage } from "./pages/ReportPage";
 import { SummaryPage } from "./pages/SummaryPage";
 import { TaskDetail } from "./pages/TaskDetail";
@@ -15,7 +16,7 @@ import { Loading } from "./ui";
 const ROLE_LABELS: Record<Role, string> = {
   INITIATOR: "инициатор",
   OPERATOR: "оператор",
-  OBSERVER: "наблюдатель, только просмотр",
+  OBSERVER: "только просмотр",
 };
 
 /** Разделы по ролям: возможности инициатора и оператора не смешиваются (D07). Сервер проверяет то же самое. */
@@ -28,6 +29,7 @@ const NAV: Record<Role, { path: string; label: string }[]> = {
     { path: "/problems", label: "Проблемы заданий" },
     { path: "/channel", label: "Сбои канала" },
     { path: "/all", label: "Все задания" },
+    { path: "/reconcile", label: "Сверка" },
     { path: "/summary", label: "Сводка" },
     { path: "/report", label: "Отчёт" },
   ],
@@ -36,6 +38,7 @@ const NAV: Record<Role, { path: string; label: string }[]> = {
     { path: "/problems", label: "Проблемы заданий" },
     { path: "/channel", label: "Сбои канала" },
     { path: "/all", label: "Все задания" },
+    { path: "/reconcile", label: "Сверка" },
     { path: "/report", label: "Отчёт" },
   ],
 };
@@ -103,6 +106,8 @@ export function App() {
     page = <Problems user={user} initialQueue={search === "queue=deferred" ? "DEFERRED" : "CURRENT"} />;
   } else if (path === "/channel" && staff) {
     page = <ChannelPage user={user} />;
+  } else if (path === "/reconcile" && staff) {
+    page = <ReconcilePage user={user} />;
   } else if (path === "/summary" && staff) {
     page = <SummaryPage />;
   } else {
@@ -123,7 +128,7 @@ export function App() {
           ))}
         </nav>
         <span className="user">
-          {user.displayName} · <span className="muted">{ROLE_LABELS[user.role]}</span>
+          {user.displayName.split(",")[0]} · <span className="muted">{ROLE_LABELS[user.role]}</span>
           <button
             className="btn btn-small"
             onClick={() => {

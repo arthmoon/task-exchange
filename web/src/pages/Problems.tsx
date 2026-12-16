@@ -51,7 +51,7 @@ export function Problems({ user, initialQueue }: { user: User; initialQueue: Que
           Отложенные <span className="count">{data?.counts.deferred ?? "…"}</span>
         </button>
         <button role="tab" aria-selected={queue === "CLOSED"} onClick={() => setQueue("CLOSED")}>
-          Закрытые
+          Закрытые <span className="count">{data?.counts.closed ?? "…"}</span>
         </button>
       </div>
       <ErrorBox message={error} />
@@ -172,6 +172,13 @@ export function Problems({ user, initialQueue }: { user: User; initialQueue: Que
             ))}
           </tbody>
         </table>
+      )}
+
+      {data && data.items.length >= data.limit && (
+        <p className="muted small">
+          Показаны первые {data.limit}{queue === "CLOSED" ? " — закрытые последними" : " — возникшие раньше остальных"}. Всего в
+          этом списке: {queue === "CURRENT" ? data.counts.current : queue === "DEFERRED" ? data.counts.deferred : data.counts.closed}.
+        </p>
       )}
 
       {pending?.kind === "defer" && (

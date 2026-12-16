@@ -127,7 +127,9 @@ export interface ProblemLogEntry {
 
 export interface ProblemList {
   items: Problem[];
-  counts: { current: number; deferred: number };
+  counts: { current: number; deferred: number; closed: number };
+  /** Сколько строк сервер отдаёт самое большее. */
+  limit: number;
 }
 
 export interface Incident {

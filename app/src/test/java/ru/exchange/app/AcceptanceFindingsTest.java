@@ -21,6 +21,8 @@ class AcceptanceFindingsTest extends IntegrationTest {
     @Autowired
     ReconcileService reconcile;
     @Autowired
+    ru.exchange.app.task.TaskRepository tasks;
+    @Autowired
     ru.exchange.app.exchange.ChannelService channel;
 
     @Test
@@ -169,5 +171,66 @@ class AcceptanceFindingsTest extends IntegrationTest {
         assertThat(res.body()).contains("Оплата").doesNotContain("PAYMENT");
         // время — в часовом поясе пользователя и в привычном виде, без «T» и «Z»
         assertThat(res.body().lines().skip(1).findFirst().orElseThrow()).doesNotContain("T").doesNotContain("Z");
+    }
+
+    @Test
+    void initiatorIsToldThatOperatorKnowsAboutTechnicalFailure() {
+        String anna = login("initiator1");
+        UUID technical = createTask(anna, "А");
+        UUID content = createTask(anna, "Б");
+        deliver();
+        inbound.receive(json.writeValueAsString(Map.of("eventId", "e-t", "operationId",
+                operationId(technical).toString(), "seq", 2, "state", "FAILED",
+                "result", Map.of("category", "TECHNICAL", "code", "INTERNAL", "message", "Внутренний сбой"))));
+        inbound.receive(json.writeValueAsString(Map.of("eventId", "e-c", "operationId",
+                operationId(content).toString(), "seq", 2, "state", "FAILED",
+                "result", Map.of("category", "CONTENT", "code", "FUNDS", "message", "Недостаточно средств"))));
+
+        String technicalHint = get("/api/tasks/" + technical, anna).body().path("hint").asString();
+        String contentHint = get("/api/tasks/" + content, anna).body().path("hint").asString();
+
+        // статус финальный в обоих случаях; при технической причине сказано, что оператор в курсе
+        assertThat(technicalHint).contains("оператор уведомлён").contains("повторите задание");
+        assertThat(contentHint).doesNotContain("оператор").contains("повторите задание");
+        assertThat(get("/api/tasks/" + technical + "/events", anna).body().toString())
+                .contains("Анна Иванова (initiator1)");
+    }
+
+    @Test
+    void manualIncidentClosesWithHonestRecordWhenTaskIsRejectedAgain() {
+        String operator = login("operator1");
+        UUID task = createTask(login("initiator1"), "ООО Ромашка");
+        external.submitAlways(op -> FakeExternalSystem.error(Reply.Kind.REJECTED_TECHNICAL, 400, "не тот формат"));
+        deliver();
+        post("/api/ops/tasks/" + task + "/escalate", operator, Map.of("note", "похоже на сбой обмена"));
+        assertThat(channel.isBlocked()).isTrue();
+
+        // оператор возобновляет канал, ничего не исправив: внешняя система отвечает, но задание снова отвергает
+        assertThat(post("/api/ops/channel/resume", operator, null).status()).isEqualTo(200);
+
+        // канал открыт — одно задание не останавливает обмен всем; в журнале сказано, что произошло на самом деле
+        assertThat(channel.isBlocked()).isFalse();
+        String reason = get("/api/ops/channel/incidents", operator).body().get(0).path("closeReason").asString();
+        assertThat(reason).contains("канал отвечает").contains("отвергла").doesNotContain("пробная отправка прошла");
+        assertThat(status(task)).isEqualTo("OPERATOR_REVIEW");
+        assertThat(count("select count(*) from problem where task_id = ? and kind = 'TECHNICAL_REJECTION' "
+                + "and state = 'CURRENT'", task)).isEqualTo(1);
+    }
+
+    @Test
+    void demoSeedCreatesFinishedTasksWithHistoryForLoadChecks() {
+        tasks.seedFinished(200);
+
+        assertThat(count("select count(*) from task")).isEqualTo(200);
+        assertThat(count("select count(*) from delivery where state = 'DONE'")).isEqualTo(200);
+        assertThat(count("select count(*) from task_event")).isEqualTo(200);
+        assertThat(count("select count(distinct owner_id) from task")).isGreaterThan(1);
+        // реестр выводится постранично, последняя страница неполная, за её пределами пусто
+        String operator = login("operator1");
+        Response last = get("/api/tasks?page=9&size=20", operator);
+        assertThat(last.body().path("total").asLong()).isEqualTo(200);
+        assertThat(last.body().path("items").size()).isEqualTo(20);
+        assertThat(get("/api/tasks?page=10&size=20", operator).body().path("items").size()).isZero();
+        assertThat(get("/api/tasks?size=1000", operator).body().path("items").size()).isEqualTo(100);
     }
 }

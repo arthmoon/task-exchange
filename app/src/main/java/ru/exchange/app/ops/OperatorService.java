@@ -60,7 +60,7 @@ public class OperatorService {
             lockUnderReview(taskId, "Повторно отправить можно только задание, которое разбирается оператором");
             tasks.setStatus(taskId, TaskStatus.SENDING);
             deliveries.requeueSubmit(taskId);
-            history.add(taskId, user.login(), "RESEND", "Оператор отправил задание повторно.");
+            history.add(taskId, user.actor(), "RESEND", "Оператор отправил задание повторно.");
             // оператор принял решение по проблеме; если отказ повторится, она откроется заново
             problems.closeResolved(taskId, "Оператор отправил задание повторно", ProblemKind.TECHNICAL_REJECTION);
         });
@@ -77,7 +77,7 @@ public class OperatorService {
                 throw ApiException.conflict("У задания нет ожидающей отправки: оно уже принято внешней системой "
                         + "или завершено");
             }
-            history.technical(taskId, user.login(), "SEND_NOW", "Оператор запросил немедленную попытку отправки.");
+            history.technical(taskId, user.actor(), "SEND_NOW", "Оператор запросил немедленную попытку отправки.");
         });
     }
 
@@ -104,7 +104,7 @@ public class OperatorService {
             lockUnderReview(taskId, "Передать инициатору можно только задание, которое разбирается оператором");
             tasks.finish(taskId, TaskStatus.REJECTED, "CONTENT", "OPERATOR_HANDOVER", note.trim());
             deliveries.done(taskId);
-            history.add(taskId, user.login(), "HANDED_OVER", "Оператор передал задание инициатору: внешняя система "
+            history.add(taskId, user.actor(), "HANDED_OVER", "Оператор передал задание инициатору: внешняя система "
                     + "его не принимает. Пояснение: " + note.trim());
             problems.closeAllSelfClosing(taskId, "Задание передано инициатору");
         });
@@ -123,11 +123,11 @@ public class OperatorService {
             deliveries.requeueSubmitAfter(taskId, 10);
             problems.closeResolved(taskId, "Оператор определил, что причина — сбой канала",
                     ProblemKind.TECHNICAL_REJECTION);
-            history.add(taskId, user.login(), "ESCALATED", "Оператор определил, что причина в связи с внешней "
+            history.add(taskId, user.actor(), "ESCALATED", "Оператор определил, что причина в связи с внешней "
                     + "системой, а не в задании. Задание будет отправлено после восстановления.");
             return "Открыт оператором" + (note == null || note.isBlank() ? "" : ": " + note.trim())
                     + (last.isBlank() ? "" : ". Исходная ошибка — " + last);
         });
-        channel.open(ChannelService.IncidentKind.CONTRACT, null, error, taskId, user.login());
+        channel.open(ChannelService.IncidentKind.CONTRACT, null, error, taskId, user.actor());
     }
 }

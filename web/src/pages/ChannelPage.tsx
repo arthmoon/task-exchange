@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { dateTime } from "../format";
 import { usePolling } from "../hooks";
-import type { Channel, Comparison, Incident, User } from "../types";
+import type { Channel, Incident, User } from "../types";
 import { Dialog, Empty, ErrorBox, Loading, Notice } from "../ui";
 
 /** Постоянная строка состояния канала: видна оператору и наблюдателю на любой странице. */
@@ -76,28 +76,12 @@ export function ChannelPage({ user }: { user: User }) {
   const channel = usePolling(() => api.get<Channel>("/api/ops/channel"), []);
   const journal = usePolling(() => api.get<Incident[]>("/api/ops/channel/incidents"), []);
   const [confirm, setConfirm] = useState(false);
-  const [result, setResult] = useState<Comparison[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const reconcileAll = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setResult(await api.post<Comparison[]>("/api/ops/reconcile"));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   const active = channel.data?.incident;
-  const issues = result?.filter((c) => c.verdict !== "MATCH") ?? [];
 
   return (
     <section>
       <h1>Сбои канала</h1>
-      <ErrorBox message={channel.error ?? journal.error ?? error} />
+      <ErrorBox message={channel.error ?? journal.error} />
       {channel.loading && !channel.data && <Loading />}
       {channel.data && !active && <Notice tone="ok">Обмен работает. Ожидают отправки: {channel.data.waiting}.</Notice>}
       {active && (
@@ -132,49 +116,9 @@ export function ChannelPage({ user }: { user: User }) {
         </div>
       )}
 
-      <div className="card">
-        <h2>Сверка незавершённых заданий</h2>
-        <p className="muted">
-          Для каждого отправленного, но не завершённого задания состояние запрашивается у внешней системы. Недостающие
-          сведения применяются, остальные расхождения показываются.
-        </p>
-        {operator ? (
-          <button className="btn" onClick={reconcileAll} disabled={busy}>
-            {busy ? "Сверяется…" : "Сверить незавершённые"}
-          </button>
-        ) : (
-          <p className="muted small">Сверку запускает оператор.</p>
-        )}
-        {result && (
-          <>
-            <p>
-              Проверено заданий: {result.length}. Расхождений и замечаний: {issues.length}.
-            </p>
-            {issues.length > 0 && (
-              <table className="table compact">
-                <thead>
-                  <tr>
-                    <th>Задание</th>
-                    <th>Итог</th>
-                    <th>Подробности</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {issues.map((c) => (
-                    <tr key={c.taskId}>
-                      <td>
-                        <a href={`#/tasks/${c.taskId}`}>№ {c.number}</a>
-                      </td>
-                      <td>{c.verdict === "FIXED" ? "устранено" : c.verdict === "MISMATCH" ? "расхождение" : "не проверено"}</td>
-                      <td className="small">{c.message}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </>
-        )}
-      </div>
+      <p className="muted">
+        Сопоставить сведения двух систем по незавершённым заданиям можно в разделе <a href="#/reconcile">«Сверка»</a>.
+      </p>
 
       <h2>Журнал сбоев</h2>
       {journal.data && journal.data.length === 0 && <Empty>Сбоев канала не было.</Empty>}

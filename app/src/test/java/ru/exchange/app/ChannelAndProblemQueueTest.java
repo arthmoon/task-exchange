@@ -83,7 +83,7 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
         assertThat(channel.isBlocked()).isFalse();
         assertThat(count("select count(*) from task where status = 'ACCEPTED'")).isEqualTo(2);
         var journal = get("/api/ops/channel/incidents", operator).body();
-        assertThat(journal.get(0).path("closedBy").asString()).isEqualTo("operator1");
+        assertThat(journal.get(0).path("closedBy").asString()).isEqualTo("Вера Соколова (operator1)");
         // в журнале — сколько заданий ждало до пробы: оба, включая то, что ушло пробной отправкой
         assertThat(journal.get(0).path("waitingAtClose").asInt()).isEqualTo(2);
     }
@@ -216,7 +216,7 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
         assertThat(status(task)).isEqualTo("SENDING");
         assertThat(channel.isBlocked()).isTrue();
         assertThat(count("select count(*) from problem where state <> 'CLOSED'")).isZero();
-        assertThat(count("select count(*) from channel_incident where kind = 'CONTRACT' and opened_by = 'operator1'"))
+        assertThat(count("select count(*) from channel_incident where kind = 'CONTRACT' and opened_by like '%(operator1)'"))
                 .isEqualTo(1);
     }
 
@@ -238,7 +238,7 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
         assertThat(get("/api/ops/problems?state=CURRENT", operator).body().path("items").size()).isZero();
         var deferred = get("/api/ops/problems?state=DEFERRED", operator).body().path("items").get(0);
         assertThat(deferred.path("deferReason").asString()).isEqualTo("Ждём ответа поставщика");
-        assertThat(deferred.path("deferredBy").asString()).isEqualTo("operator1");
+        assertThat(deferred.path("deferredBy").asString()).isEqualTo("Вера Соколова (operator1)");
         assertThat(status(task)).isEqualTo("OPERATOR_REVIEW");
         assertThat(get("/api/report", anna).body().path("completed").asLong()).isZero();
         assertThat(get("/api/tasks/" + task, anna).body().path("statusLabel").asString())
@@ -303,11 +303,38 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
     }
 
     @Test
+    void closingProblemRequiresExplanationWhichIsKeptInHistory() {
+        String operator = login("operator1");
+        UUID task = createTask(login("initiator1"), "ООО Ромашка");
+        deliver();
+        inbound.receive(json.writeValueAsString(Map.of("eventId", "e-info", "operationId",
+                operationId(task).toString(), "seq", 2, "state", "FAILED",
+                "result", Map.of("category", "TECHNICAL", "code", "INTERNAL", "message", "Внутренний сбой"))));
+        long problem = problemOf(task);
+
+        assertThat(post("/api/ops/problems/" + problem + "/close", operator, null).status()).isEqualTo(400);
+        assertThat(post("/api/ops/problems/" + problem + "/close", operator, Map.of("note", "  ")).status())
+                .isEqualTo(400);
+        assertThat(count("select count(*) from problem where id = ? and state = 'CURRENT'", problem)).isEqualTo(1);
+
+        assertThat(post("/api/ops/problems/" + problem + "/close", operator,
+                Map.of("note", "Сбой на стороне поставщика, устранён")).status()).isEqualTo(200);
+
+        // основание закрытия видно и в журнале проблемы, и в истории задания, с именем оператора
+        var log = get("/api/ops/problems/" + problem + "/log", operator).body();
+        assertThat(log.get(log.size() - 1).path("note").asString()).isEqualTo("Сбой на стороне поставщика, устранён");
+        assertThat(log.get(log.size() - 1).path("actor").asString()).isEqualTo("Вера Соколова (operator1)");
+        assertThat(get("/api/tasks/" + task + "/events", operator).body().toString())
+                .contains("Сбой на стороне поставщика, устранён");
+    }
+
+    @Test
     void selfClosingProblemCannotBeClosedManually() {
         String operator = login("operator1");
         long problem = problemOf(taskWithTechnicalRejection(login("initiator1")));
 
-        assertThat(post("/api/ops/problems/" + problem + "/close", operator, null).status()).isEqualTo(409);
+        assertThat(post("/api/ops/problems/" + problem + "/close", operator, Map.of("note", "x")).status())
+                .isEqualTo(409);
         assertThat(count("select count(*) from problem where state = 'CURRENT'")).isEqualTo(1);
     }
 

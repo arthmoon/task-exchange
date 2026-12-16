@@ -85,10 +85,10 @@ public class TaskService {
             return new Created(get(user, existing.id()), false);
         }
         deliveries.create(id);
-        history.add(id, user.login(), "CREATED", "Задание создано.");
+        history.add(id, user.actor(), "CREATED", "Задание создано.");
         if (origin != null) {
-            history.add(id, user.login(), "RETRY_OF", "Это повтор задания № " + origin.number() + ".");
-            history.add(origin.id(), user.login(), "RETRIED",
+            history.add(id, user.actor(), "RETRY_OF", "Это повтор задания № " + origin.number() + ".");
+            history.add(origin.id(), user.actor(), "RETRIED",
                     "Задание повторено новым заданием № " + number.get() + ".");
         }
         if (channel.isBlocked()) {
@@ -147,12 +147,12 @@ public class TaskService {
             tasks.finish(id, TaskStatus.CANCELLED, null, null, null);
             deliveries.done(id);
             problems.closeAllSelfClosing(id, "Задание отменено до отправки");
-            history.add(id, user.login(), "CANCELLED",
+            history.add(id, user.actor(), "CANCELLED",
                     "Задание отменено инициатором до отправки во внешнюю систему.");
         } else {
             tasks.setStatus(id, TaskStatus.CANCEL_REQUESTED);
             deliveries.switchToCancel(id);
-            history.add(id, user.login(), "CANCEL_REQUESTED",
+            history.add(id, user.actor(), "CANCEL_REQUESTED",
                     "Инициатор запросил отмену. Ждём подтверждения внешней системы.");
             problems.closeResolved(id, "Инициатор запросил отмену задания",
                     ProblemKind.DELIVERY_STALLED, ProblemKind.TECHNICAL_REJECTION, ProblemKind.RESULT_OVERDUE);
@@ -234,8 +234,13 @@ public class TaskService {
             case CANCEL_REQUESTED -> "Ждём подтверждения отмены от внешней системы. Ваших действий не требуется.";
             case COMPLETED -> (t.cancelNote() != null ? "Результат получен. " + t.cancelNote() : "Результат получен.")
                     + " Ваших действий не требуется.";
+            // при технической причине оператор получает запись для сведения и разбирается, что случилось;
+            // на решение инициатора это не влияет: итог окончательный, задание можно повторить
             case NOT_EXECUTED -> "Внешняя система не исполнила задание: " + reason + "."
-                    + (retried ? " Задание уже повторено." : " Вы можете повторить задание.");
+                    + ("CONTENT".equals(t.reasonCategory()) ? ""
+                    : " Причина техническая, оператор уведомлён и выясняет, что произошло.")
+                    + (retried ? " Задание уже повторено." : " Итог окончательный: если поручение ещё нужно, "
+                    + "повторите задание.");
             case REJECTED -> "Задание отклонено: " + reason + "."
                     + (retried ? " Задание уже повторено." : " Исправьте данные и повторите.");
             case CANCELLED -> "Задание отменено и исполнено не будет. Ваших действий не требуется.";

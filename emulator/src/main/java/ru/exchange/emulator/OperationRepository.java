@@ -87,7 +87,13 @@ public class OperationRepository {
     public Map<String, Object> stats() {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("operations", jdbc.sql("select count(*) from operation").query(Long.class).single());
+        // исполнение — каждая попытка исполнить операцию; успешные и неуспешные считаются раздельно,
+        // чтобы число успешных сходилось с числом выполненных заданий в основном приложении
         m.put("executions", jdbc.sql("select count(*) from execution").query(Long.class).single());
+        m.put("completed", jdbc.sql("select count(*) from execution where outcome = 'COMPLETED'")
+                .query(Long.class).single());
+        m.put("failed", jdbc.sql("select count(*) from execution where outcome = 'FAILED'")
+                .query(Long.class).single());
         m.put("executedMoreThanOnce", jdbc.sql("""
                 select count(*) from (select operation_id from execution group by operation_id having count(*) > 1) x
                 """).query(Long.class).single());
@@ -102,6 +108,8 @@ public class OperationRepository {
                         select o.operation_id, o.recipient, o.state, o.seq, o.received_at, o.updated_at,
                                o.result_code, o.result_message,
                                (select count(*) from execution e where e.operation_id = o.operation_id) as executions,
+                               (select count(*) from execution e where e.operation_id = o.operation_id
+                                                                   and e.outcome = 'COMPLETED') as completed,
                                (select count(*) from receipt r where r.operation_id = o.operation_id::text
                                                                  and r.action = 'SUBMIT') as deliveries
                         from operation o order by o.received_at desc limit ?

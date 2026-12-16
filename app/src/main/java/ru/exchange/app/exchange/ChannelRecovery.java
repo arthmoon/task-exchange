@@ -28,18 +28,22 @@ public class ChannelRecovery {
         this.external = external;
     }
 
+    /** Итог пробы: описание неудачи (канал не работает) либо примечание к успешной пробе. */
+    private record Probe(String failure, String note) {
+    }
+
     /** Оператор сообщает, что причина устранена. */
     public void resume(String by) {
         if (!channel.isBlocked()) {
             throw ApiException.conflict("Канал уже работает");
         }
         int waited = deliveries.countWaiting();
-        String failure = probe();
-        if (failure != null) {
-            channel.noteProbeFailure(failure);
-            throw ApiException.conflict("Канал не восстановлен: " + failure);
+        Probe probe = probe();
+        if (probe.failure() != null) {
+            channel.noteProbeFailure(probe.failure());
+            throw ApiException.conflict("Канал не восстановлен: " + probe.failure());
         }
-        channel.close(by, "Возобновлён оператором, проба прошла", waited);
+        channel.close(by, "Возобновлён оператором: " + probe.note(), waited);
     }
 
     /** Недоступность восстанавливается сама: раз в интервал делается проба. */
@@ -48,24 +52,23 @@ public class ChannelRecovery {
             return;
         }
         int waited = deliveries.countWaiting();
-        String failure = probe();
-        if (failure != null) {
-            channel.noteProbeFailure(failure);
+        Probe probe = probe();
+        if (probe.failure() != null) {
+            channel.noteProbeFailure(probe.failure());
         } else {
-            channel.close(History.SYSTEM, "Проба прошла, канал восстановлен автоматически", waited);
+            channel.close(History.SYSTEM, "Восстановлен автоматически: " + probe.note(), waited);
         }
     }
 
-    /** Возвращает описание неудачи или null, если канал работает. */
-    private String probe() {
+    private Probe probe() {
         Reply ping = external.ping();
         if (ping.kind() != Reply.Kind.OK) {
-            return "пробное обращение не прошло — " + ping.describe();
+            return new Probe("пробное обращение не прошло — " + ping.describe(), null);
         }
         // пробное обращение не проходит путь самой операции, поэтому следом уходит одно задание из очереди
         var probe = deliveries.claimOldest(30);
         if (probe.isEmpty()) {
-            return null;
+            return new Probe(null, "пробное обращение прошло, заданий в очереди не было");
         }
         Reply reply;
         try {
@@ -73,8 +76,17 @@ public class ChannelRecovery {
         } catch (RuntimeException e) {
             // сбой при самой пробе не должен оставлять канал в неопределённом состоянии:
             // сбой остаётся открытым, следующая проба — через обычный интервал
-            return "пробная отправка завершилась внутренней ошибкой — " + e.getMessage();
+            return new Probe("пробная отправка завершилась внутренней ошибкой — " + e.getMessage(), null);
         }
-        return STILL_BROKEN.contains(reply.kind()) ? "пробная отправка не прошла — " + reply.describe() : null;
+        if (STILL_BROKEN.contains(reply.kind())) {
+            return new Probe("пробная отправка не прошла — " + reply.describe(), null);
+        }
+        if (reply.kind() == Reply.Kind.OK || reply.kind() == Reply.Kind.TOO_LATE) {
+            return new Probe(null, "пробная отправка прошла");
+        }
+        // канал работает: внешняя система ответила по существу. Отказ относится к пробному заданию,
+        // и останавливать из-за него отправку остальным нельзя — оно обрабатывается как проблема задания
+        return new Probe(null, "канал отвечает, но пробное задание внешняя система отвергла — " + reply.describe()
+                + "; оно обрабатывается как проблема задания");
     }
 }

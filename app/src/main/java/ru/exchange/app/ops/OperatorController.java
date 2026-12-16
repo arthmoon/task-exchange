@@ -50,7 +50,7 @@ public class OperatorController {
         if (!List.of("CURRENT", "DEFERRED", "CLOSED").contains(state)) {
             throw ApiException.badRequest("Неизвестная очередь");
         }
-        return Map.of("items", problems.list(state, 200), "counts", problems.counts());
+        return Map.of("items", problems.list(state, 200), "counts", problems.counts(), "limit", 200);
     }
 
     @GetMapping("/problems/{id}/log")
@@ -63,14 +63,14 @@ public class OperatorController {
     public Map<String, Object> defer(@AuthenticationPrincipal CurrentUser user, @PathVariable long id,
                                      @RequestBody Note body) {
         user.require(Role.OPERATOR);
-        problems.defer(id, user.login(), body.note());
+        problems.defer(id, user.actor(), body.note());
         return ok();
     }
 
     @PostMapping("/problems/{id}/return")
     public Map<String, Object> back(@AuthenticationPrincipal CurrentUser user, @PathVariable long id) {
         user.require(Role.OPERATOR);
-        problems.returnToQueue(id, user.login(), "Возвращена оператором");
+        problems.returnToQueue(id, user.actor(), "Возвращена оператором");
         return ok();
     }
 
@@ -78,7 +78,7 @@ public class OperatorController {
     public Map<String, Object> close(@AuthenticationPrincipal CurrentUser user, @PathVariable long id,
                                      @RequestBody(required = false) Note body) {
         user.require(Role.OPERATOR);
-        problems.closeByOperator(id, user.login(), body == null ? null : body.note());
+        problems.closeByOperator(id, user.actor(), body == null ? null : body.note());
         return ok();
     }
 
@@ -117,13 +117,13 @@ public class OperatorController {
     public ReconcileService.Comparison reconcileOne(@AuthenticationPrincipal CurrentUser user,
                                                     @PathVariable UUID id) {
         user.require(Role.OPERATOR);
-        return reconcile.reconcile(id, "MANUAL", user.login());
+        return reconcile.reconcile(id, "MANUAL", user.actor());
     }
 
     @PostMapping("/reconcile")
     public List<ReconcileService.Comparison> reconcileAll(@AuthenticationPrincipal CurrentUser user) {
         user.require(Role.OPERATOR);
-        return reconcile.reconcileUnfinished(user.login(), 500);
+        return reconcile.reconcileUnfinished(user.actor(), 500);
     }
 
     @GetMapping("/channel")
@@ -141,7 +141,7 @@ public class OperatorController {
     @PostMapping("/channel/resume")
     public Map<String, Object> resume(@AuthenticationPrincipal CurrentUser user) {
         user.require(Role.OPERATOR);
-        recovery.resume(user.login());
+        recovery.resume(user.actor());
         return ok();
     }
 

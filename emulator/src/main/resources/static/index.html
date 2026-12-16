@@ -54,7 +54,7 @@
 
   <div class="card">
     <h2>Независимый учёт</h2>
-    <p class="muted small">Числа берутся из базы эмулятора. Исполнения считаются по таблице <code>execution</code>: одна строка на каждое фактическое исполнение.</p>
+    <p class="muted small">Числа берутся из базы эмулятора. Попытки исполнения считаются по таблице <code>execution</code>: одна строка на каждую. «Исполнено успешно» должно совпадать с числом заданий «Выполнено» в основном приложении, «Не исполнено» — с числом заданий «Не исполнено».</p>
     <div class="stats" id="stats"></div>
   </div>
 
@@ -80,7 +80,7 @@
           <option value="TECHNICAL">не исполнено: техническая причина</option>
         </select>
       </label>
-      <label class="row">Время исполнения, мс <input type="number" min="-1" max="600000" data-num="executionDelayMs"> <span class="muted small">(-1 — из настроек)</span></label>
+      <label class="row">Время исполнения, мс <input type="number" min="0" max="600000" data-num="executionDelayMs" data-default="-1" placeholder="по умолчанию"> <span class="muted small">(пусто — из настроек приложения)</span></label>
       <label class="row">Задержка сообщения о результате, с <input type="number" min="0" max="600" data-num="resultDelaySeconds"></label>
       <div id="resultFaults"></div>
     </div>
@@ -104,7 +104,7 @@
     <h2>Операции</h2>
     <p class="muted small">Последние 50. Нажмите на строку, чтобы увидеть исполнения, обращения с идентификаторами попыток и отправленные сообщения.</p>
     <div class="scroll"><table>
-      <thead><tr><th>Получена</th><th>Идентификатор операции</th><th>Получатель</th><th>Состояние</th><th class="num">Доставок</th><th class="num">Исполнений</th></tr></thead>
+      <thead><tr><th>Получена</th><th>Идентификатор операции</th><th>Получатель</th><th>Состояние</th><th class="num">Доставок</th><th class="num">Попыток исполнения</th><th class="num">Исполнено</th></tr></thead>
       <tbody id="operations"></tbody>
     </table></div>
   </div>
@@ -150,12 +150,18 @@ function renderFaults() {
   if (editing) return;
   $("requestFaults").innerHTML = REQUEST.map(checkbox).join("");
   $("resultFaults").innerHTML = RESULT.map(checkbox).join("");
-  document.querySelectorAll("[data-num]").forEach((el) => { el.value = faults[el.dataset.num] ?? 0; });
+  // поле со значением «по умолчанию» показывается пустым, а не служебным числом
+  document.querySelectorAll("[data-num]").forEach((el) => {
+    const v = faults[el.dataset.num] ?? 0;
+    el.value = el.dataset.default !== undefined && String(v) === el.dataset.default ? "" : v;
+  });
   document.querySelectorAll("[data-select]").forEach((el) => { el.value = faults[el.dataset.select] ?? "NONE"; });
 }
 async function saveFaults() {
   document.querySelectorAll("[data-flag]").forEach((el) => { faults[el.dataset.flag] = el.checked; });
-  document.querySelectorAll("[data-num]").forEach((el) => { faults[el.dataset.num] = Number(el.value) || 0; });
+  document.querySelectorAll("[data-num]").forEach((el) => {
+    faults[el.dataset.num] = el.value === "" && el.dataset.default !== undefined ? Number(el.dataset.default) : Number(el.value) || 0;
+  });
   document.querySelectorAll("[data-select]").forEach((el) => { faults[el.dataset.select] = el.value; });
   try { faults = await call("PUT", "/admin/faults", faults); $("error").textContent = ""; }
   catch (e) { $("error").textContent = "Настройки не сохранены: " + e.message; }
@@ -163,7 +169,8 @@ async function saveFaults() {
 }
 function renderStats(s) {
   const twice = s.executedMoreThanOnce;
-  $("stats").innerHTML = [["Операций получено", s.operations], ["Исполнений", s.executions],
+  $("stats").innerHTML = [["Операций получено", s.operations], ["Исполнено успешно", s.completed],
+    ["Не исполнено", s.failed], ["Всего попыток исполнения", s.executions],
     ["Исполнено более одного раза", twice, twice > 0 ? "bad" : "ok"], ["Обращений к эмулятору", s.receipts],
     ["Сообщений ждёт доставки", s.undeliveredMessages]]
     .map(([label, value, cls]) => `<div class="stat"><b class="${cls || ""}">${value}</b>${label}</div>`).join("");
@@ -171,23 +178,24 @@ function renderStats(s) {
 async function details(id) {
   const d = await call("GET", "/admin/operations/" + id);
   const receipts = d.receipts.map((r) => `<tr><td>${time(r.at)}</td><td>${esc(r.action)}</td><td>${r.http_status}</td><td>${esc(r.outcome)}</td><td class="mono">${esc(r.attempt_id)}</td></tr>`).join("");
-  const messages = d.messages.map((m) => `<tr><td>№ ${m.seq}</td><td>${time(m.created_at)}</td><td>${m.delivered_at ? "доставлено " + time(m.delivered_at) : "ждёт до " + time(m.deliver_at)}</td><td>${m.attempts}</td></tr>`).join("");
-  const executions = d.executions.map((e) => `${time(e.executed_at)} — ${STATES[e.outcome] || e.outcome}`).join("; ") || "не исполнялась";
-  return `<tr class="details"><td colspan="6"><p><b>Исполнения:</b> ${executions}</p>
+  const messages = d.messages.map((m) => `<tr><td>${m.seq}</td><td>${STATES[m.state] || esc(m.state)}</td><td>${time(m.created_at)}</td><td>${m.delivered_at ? "доставлено " + time(m.delivered_at) : "ждёт до " + time(m.deliver_at)}</td><td>${m.attempts}</td></tr>`).join("");
+  const executions = d.executions.map((e) => `${time(e.executed_at)} — ${e.outcome === "COMPLETED" ? "успешно" : "неуспешно"}`).join("; ") || "не было";
+  return `<tr class="details"><td colspan="7"><p><b>Попытки исполнения:</b> ${executions}</p>
     <p><b>Обращения</b> (у каждой попытки свой идентификатор)</p>
     <table><thead><tr><th>Время</th><th>Действие</th><th>Ответ</th><th>Итог</th><th>Идентификатор попытки</th></tr></thead><tbody>${receipts}</tbody></table>
     <p><b>Отправленные сообщения</b></p>
-    <table><thead><tr><th>Состояние</th><th>Создано</th><th>Доставка</th><th>Попыток</th></tr></thead><tbody>${messages}</tbody></table></td></tr>`;
+    <table><thead><tr><th>№ состояния</th><th>О чём сообщение</th><th>Создано</th><th>Доставка</th><th>Попыток доставки</th></tr></thead><tbody>${messages}</tbody></table></td></tr>`;
 }
 async function renderOperations(list) {
   let html = "";
   for (const o of list) {
     html += `<tr data-op="${o.operation_id}" style="cursor:pointer"><td>${time(o.received_at)}</td><td class="mono">${o.operation_id}</td>
       <td>${esc(o.recipient)}</td><td><span class="state">${STATES[o.state] || o.state}</span> ${esc(o.result_message || "")}</td>
-      <td class="num">${o.deliveries}</td><td class="num ${o.executions > 1 ? "bad" : ""}">${o.executions}</td></tr>`;
+      <td class="num">${o.deliveries}</td><td class="num ${o.executions > 1 ? "bad" : ""}">${o.executions}</td>
+      <td class="num">${o.completed > 0 ? "да" : "нет"}</td></tr>`;
     if (opened === o.operation_id) html += await details(o.operation_id);
   }
-  $("operations").innerHTML = html || `<tr><td colspan="6" class="muted">Операций пока нет. Создайте задание в основном приложении.</td></tr>`;
+  $("operations").innerHTML = html || `<tr><td colspan="7" class="muted">Операций пока нет. Создайте задание в основном приложении.</td></tr>`;
 }
 async function refresh() {
   try {

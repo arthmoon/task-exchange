@@ -83,14 +83,20 @@ public class ProblemService {
                 "Проблема возвращена в текущие. " + note));
     }
 
-    /** Ручное закрытие — только для проблем, которые не закрываются сами. */
+    /**
+     * Ручное закрытие — только для проблем, которые не закрываются сами. Пояснение обязательно:
+     * оно и есть основание закрытия, сохраняется в журнале проблемы и в истории задания.
+     */
     @Transactional
     public void closeByOperator(long id, String actor, String note) {
         ProblemKind kind = problems.lockOpenKind(id).orElseThrow(() -> ApiException.conflict("Проблема уже закрыта"));
         if (kind.closesItself() || kind == ProblemKind.TECHNICAL_REJECTION) {
             throw ApiException.conflict("Эта проблема закрывается, когда исчезает её причина");
         }
-        String text = note == null || note.isBlank() ? "Разобрано оператором" : note.trim();
+        if (note == null || note.isBlank()) {
+            throw ApiException.badRequest("Укажите, что выяснилось: пояснение сохраняется в истории");
+        }
+        String text = note.trim();
         problems.close(id, actor, text);
         problems.addLog(id, actor, "CLOSED", text);
         problems.taskOf(id).ifPresent(t -> history.technical(t, actor, "PROBLEM_CLOSED",
@@ -139,7 +145,8 @@ public class ProblemService {
     }
 
     public Map<String, Long> counts() {
-        return Map.of("current", problems.count("CURRENT"), "deferred", problems.count("DEFERRED"));
+        return Map.of("current", problems.count("CURRENT"), "deferred", problems.count("DEFERRED"),
+                "closed", problems.count("CLOSED"));
     }
 
     public List<Map<String, Object>> log(long problemId) {

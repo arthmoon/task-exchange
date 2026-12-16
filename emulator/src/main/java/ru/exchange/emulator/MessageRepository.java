@@ -57,7 +57,8 @@ public class MessageRepository {
 
     public List<Map<String, Object>> forOperation(UUID id) {
         return jdbc.sql("""
-                        select event_id, seq, created_at, deliver_at, delivered_at, attempts, last_error
+                        select event_id, seq, body::json ->> 'state' as state, created_at, deliver_at, delivered_at,
+                               attempts, last_error
                         from outbound_event where operation_id = ? order by id
                         """)
                 .param(id).query().listOfRows();

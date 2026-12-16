@@ -25,6 +25,8 @@ class OperationContractTest {
     OperationService ops;
     @Autowired
     JdbcClient jdbc;
+    @Autowired
+    OperationRepository operations;
 
     @BeforeEach
     void clean() {
@@ -124,6 +126,30 @@ class OperationContractTest {
         assertThat(rejected.status()).isEqualTo(422);
         assertThat(rejected.body().toString()).contains("CONTENT").contains("retryable=false");
         assertThat(ops.find(id)).isEmpty();
+    }
+
+    @Test
+    void successfulAndFailedExecutionsAreCountedSeparately() {
+        UUID ok = UUID.randomUUID();
+        UUID failed = UUID.randomUUID();
+        ops.receive(ok, BODY, new Faults(), false);
+        ops.executeIfReceived(ok, new Faults());
+        ops.receive(failed, BODY.replace("ООО Ромашка", "EXEC-FAIL ООО"), new Faults(), false);
+        ops.executeIfReceived(failed, new Faults());
+
+        var stats = operations.stats();
+        var rows = operations.recent(10);
+
+        // попыток исполнения две, успешных — одна: именно она соответствует «Выполнено» в основном приложении
+        assertThat(stats.get("executions")).isEqualTo(2L);
+        assertThat(stats.get("completed")).isEqualTo(1L);
+        assertThat(stats.get("failed")).isEqualTo(1L);
+        assertThat(stats.get("executedMoreThanOnce")).isEqualTo(0L);
+        assertThat(rows).anySatisfy(r -> {
+            assertThat(r.get("operation_id")).isEqualTo(failed);
+            assertThat(r.get("executions")).isEqualTo(1L);
+            assertThat(r.get("completed")).isEqualTo(0L);
+        });
     }
 
     @Test

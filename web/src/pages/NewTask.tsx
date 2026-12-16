@@ -95,7 +95,7 @@ export function NewTask({ retryOf }: { retryOf: string | null }) {
           <input value={recipient} onChange={(e) => setRecipient(e.target.value)} maxLength={200} autoFocus />
         </label>
         <label className="field">
-          <span>Сумма</span>
+          <span>Сумма, ₽</span>
           <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0,00" />
         </label>
         <label className="field">

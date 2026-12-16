@@ -12,7 +12,8 @@ export function kindLabel(kind: string): string {
 }
 
 export function money(value: number): string {
-  return new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+  // демонстрационные поручения ведутся в рублях
+  return new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" }).format(value);
 }
 
 export function dateTime(value: string | null | undefined): string {
