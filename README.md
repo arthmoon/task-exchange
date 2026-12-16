@@ -70,13 +70,13 @@ docker compose up --build
 docker compose -f docker-compose.test.yml run --rm tests
 
 # сквозные сценарии: приложение и эмулятор как отдельные процессы
-docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build app emulator
-docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm e2e
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build app emulator
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm e2e
 
 # замер производительности: 5000 заданий, 20 пользователей (на чистых базах)
-docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
-SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build app emulator
-docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm load
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v
+SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build app emulator
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm load
 ```
 
 После сквозных тестов и замера стенд остаётся запущенным на укороченных паузах; вернуть обычный режим: `docker compose down -v && docker compose up --build`.

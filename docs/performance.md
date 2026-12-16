@@ -31,9 +31,9 @@
 ## Как воспроизвести
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
-SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build app emulator
-docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm load
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v
+SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build app emulator
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm load
 ```
 
 Длительность задаётся переменной `LOAD_SECONDS` (по умолчанию 120), пауза между действиями — `LOAD_THINK_MS`. Таблица результатов печатается в конце и сохраняется в `e2e/target/load-report.md`.
