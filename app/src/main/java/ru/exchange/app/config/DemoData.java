@@ -37,11 +37,11 @@ public class DemoData implements ApplicationRunner {
             return;
         }
         String hash = encoder.encode("demo");
-        users.insertIfAbsent("initiator1", "Анна Иванова (инициатор)", Role.INITIATOR, hash);
-        users.insertIfAbsent("initiator2", "Борис Петров (инициатор)", Role.INITIATOR, hash);
-        users.insertIfAbsent("operator1", "Вера Соколова (оператор)", Role.OPERATOR, hash);
-        users.insertIfAbsent("manager1", "Глеб Орлов (руководитель)", Role.OBSERVER, hash);
-        users.insertIfAbsent("ops1", "Дина Котова (эксплуатация)", Role.OBSERVER, hash);
+        users.insertIfAbsent("initiator1", "Анна Иванова", Role.INITIATOR, hash);
+        users.insertIfAbsent("initiator2", "Борис Петров", Role.INITIATOR, hash);
+        users.insertIfAbsent("operator1", "Вера Соколова", Role.OPERATOR, hash);
+        users.insertIfAbsent("manager1", "Глеб Орлов, руководитель", Role.OBSERVER, hash);
+        users.insertIfAbsent("ops1", "Дина Котова, эксплуатация", Role.OBSERVER, hash);
         // дополнительные инициаторы и наполнение реестра — для воспроизводимых замеров производительности
         int extraUsers = env.getProperty("SEED_USERS", Integer.class, 0);
         for (int i = 1; i <= extraUsers; i++) {

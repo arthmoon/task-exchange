@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:,">
+<title>Эмулятор внешней системы</title>
+<style>
+  :root { --ink:#1d2126; --muted:#667080; --line:#d9d6cf; --bg:#f3f1ec; --accent:#7a3e00; --bad:#a3261d; --ok:#1b6e3c;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size:15px; line-height:1.45; color:var(--ink); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); }
+  header { background:var(--accent); color:#fff; padding:.7rem 1.5rem; display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+  header b { font-size:1.05rem; }
+  main { max-width:1280px; margin:0 auto; padding:1.25rem 1.5rem; }
+  h2 { font-size:1.05rem; margin:0 0 .6rem; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:6px; padding:1rem 1.25rem; margin-bottom:1rem; }
+  .cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:1rem; align-items:start; }
+  .muted { color:var(--muted); } .small { font-size:.87rem; }
+  button { font:inherit; padding:.35rem .8rem; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .scenarios { display:flex; flex-wrap:wrap; gap:.5rem; }
+  label.row { display:flex; gap:.5rem; align-items:baseline; padding:.2rem 0; flex-wrap:wrap; }
+  input[type=number] { font:inherit; width:6rem; padding:.2rem .4rem; border:1px solid var(--line); border-radius:6px; }
+  select { font:inherit; max-width:100%; padding:.2rem .4rem; border:1px solid var(--line); border-radius:6px; }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; font-size:.82rem; color:var(--muted); padding:.4rem .6rem; border-bottom:1px solid var(--line); white-space:nowrap; }
+  td { padding:.4rem .6rem; border-bottom:1px solid #ece9e3; vertical-align:top; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.83rem; }
+  .stats { display:flex; gap:.75rem; flex-wrap:wrap; }
+  .stat { border:1px solid var(--line); border-radius:6px; padding:.5rem .9rem; min-width:150px; background:#fff; }
+  .stat b { display:block; font-size:1.5rem; font-variant-numeric:tabular-nums; }
+  .bad { color:var(--bad); } .ok { color:var(--ok); }
+  .state { display:inline-block; padding:.05rem .5rem; border-radius:999px; background:#eceae5; font-size:.83rem; }
+  #mode { font-weight:600; }
+  code { white-space:nowrap; background:#f1efea; padding:.05rem .3rem; border-radius:4px; font-size:.85rem; }
+  tr.details td { background:#faf9f6; }
+  .error { color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <b>Эмулятор внешней системы</b>
+  <span>Отдельное приложение со своей базой данных. Сейчас: <span id="mode">…</span></span>
+</header>
+<main>
+  <div id="error" class="error"></div>
+
+  <div class="card">
+    <h2>Независимый учёт</h2>
+    <p class="muted small">Числа берутся из базы эмулятора. Исполнения считаются по таблице <code>execution</code>: одна строка на каждое фактическое исполнение.</p>
+    <div class="stats" id="stats"></div>
+  </div>
+
+  <div class="card">
+    <h2>Демонстрационные ситуации</h2>
+    <p class="muted small">Каждая кнопка заменяет текущие настройки сбоев. Ситуации с пометкой «1 запрос» действуют на одно следующее обращение и выключаются сами.</p>
+    <div class="scenarios" id="scenarios"></div>
+  </div>
+
+  <div class="cols">
+    <div class="card">
+      <h2>Сбои запроса</h2>
+      <div id="requestFaults"></div>
+      <label class="row">Зависание, секунд <input type="number" min="0" max="60" data-num="hangSeconds"></label>
+      <label class="row">Действует на следующие <input type="number" min="0" max="1000" data-num="remaining"> обращений <span class="muted small">(0 — пока не выключить)</span></label>
+    </div>
+    <div class="card">
+      <h2>Исполнение и сообщения</h2>
+      <label class="row">Исход исполнения
+        <select data-select="failExecution">
+          <option value="NONE">исполнено</option>
+          <option value="CONTENT">не исполнено: причина в данных</option>
+          <option value="TECHNICAL">не исполнено: техническая причина</option>
+        </select>
+      </label>
+      <label class="row">Время исполнения, мс <input type="number" min="-1" max="600000" data-num="executionDelayMs"> <span class="muted small">(-1 — из настроек)</span></label>
+      <label class="row">Задержка сообщения о результате, с <input type="number" min="0" max="600" data-num="resultDelaySeconds"></label>
+      <div id="resultFaults"></div>
+    </div>
+    <div class="card">
+      <h2>Сбой для одного задания</h2>
+      <p class="muted small">Впишите метку в поле «Получатель» задания — сбой сработает только для него.</p>
+      <table>
+        <tr><td><code>FAIL-CONTENT</code></td><td>отказ по содержанию при получении</td></tr>
+        <tr><td><code>FAIL-TECH</code></td><td>технический отказ при получении</td></tr>
+        <tr><td><code>EXEC-FAIL</code></td><td>не исполнено, причина в данных</td></tr>
+        <tr><td><code>EXEC-TECH</code></td><td>не исполнено, техническая причина</td></tr>
+        <tr><td><code>LOSE-RESPONSE</code></td><td>ответ потерян после исполнения</td></tr>
+        <tr><td><code>SLOW</code></td><td>исполнение через минуту (успеть отменить)</td></tr>
+        <tr><td><code>DUP</code></td><td>сообщение о результате придёт дважды</td></tr>
+        <tr><td><code>LATE</code></td><td>«получено» придёт позже результата</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Операции</h2>
+    <p class="muted small">Последние 50. Нажмите на строку, чтобы увидеть исполнения, обращения с идентификаторами попыток и отправленные сообщения.</p>
+    <table>
+      <thead><tr><th>Получена</th><th>Идентификатор операции</th><th>Получатель</th><th>Состояние</th><th class="num">Доставок</th><th class="num">Исполнений</th></tr></thead>
+      <tbody id="operations"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+const SCENARIOS = [
+  ["normal", "Обычный режим"], ["outage", "Недоступность"], ["timeout", "Зависание (тайм-аут)"],
+  ["lost-response", "Ответ потерян после исполнения · 1 запрос"], ["duplicate-result", "Повтор результата"],
+  ["delayed-result", "Задержка и перестановка результата"], ["access-denied", "Отказ в доступе"],
+  ["contract-broken", "Не сходится контракт"], ["content-rejection", "Отказ по содержанию · 1 запрос"],
+  ["technical-rejection", "Технический отказ · 1 запрос"], ["garbage-response", "Неразбираемый ответ · 1 запрос"],
+  ["garbage-message", "Неразбираемое сообщение"], ["execution-failure", "Не исполнено: данные"],
+  ["technical-failure", "Не исполнено: техника"], ["slow-execution", "Долгое исполнение"]];
+const REQUEST = [["unavailable","Недоступность (503)"],["accessDenied","Отказ в доступе (403)"],["contractBroken","Не сходится контракт (404)"],
+  ["loseResponse","Ответ теряется после исполнения"],["garbageResponse","Неразбираемый ответ"],["rejectContent","Отказ по содержанию (422)"],
+  ["rejectTechnical","Технический отказ (400)"]];
+const RESULT = [["duplicateResult","Сообщение о результате отправляется дважды"],["lateReceived","«Получено» приходит позже результата"],
+  ["garbageMessage","Перед следующим сообщением уходит неразбираемое"]];
+const STATES = {RECEIVED:"получена", COMPLETED:"исполнена", FAILED:"не исполнена", CANCELLED:"отменена"};
+let faults = {}; let opened = null; let editing = false;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const time = (v) => v ? new Date(v).toLocaleTimeString("ru-RU") : "—";
+
+async function call(method, path, body) {
+  const res = await fetch(path, {method, headers: {"Content-Type":"application/json"}, body: body ? JSON.stringify(body) : undefined});
+  if (!res.ok) throw new Error("Ошибка эмулятора: " + res.status);
+  return res.json();
+}
+function describe(f) {
+  const on = [...REQUEST, ...RESULT].filter(([k]) => f[k]).map(([, l]) => l.toLowerCase());
+  if (f.hangSeconds > 0) on.push("зависание " + f.hangSeconds + " с");
+  if (f.failExecution && f.failExecution !== "NONE") on.push("исполнение завершается неудачей");
+  if (f.resultDelaySeconds > 0) on.push("результат задерживается на " + f.resultDelaySeconds + " с");
+  if (f.executionDelayMs >= 0) on.push("время исполнения " + f.executionDelayMs + " мс");
+  return on.length ? on.join("; ") + (f.remaining > 0 ? " (ещё обращений: " + f.remaining + ")" : "") : "обычный режим, сбоев нет";
+}
+function checkbox([key, label]) {
+  return `<label class="row"><input type="checkbox" data-flag="${key}" ${faults[key] ? "checked" : ""}> ${label}</label>`;
+}
+function renderFaults() {
+  $("mode").textContent = describe(faults);
+  if (editing) return;
+  $("requestFaults").innerHTML = REQUEST.map(checkbox).join("");
+  $("resultFaults").innerHTML = RESULT.map(checkbox).join("");
+  document.querySelectorAll("[data-num]").forEach((el) => { el.value = faults[el.dataset.num] ?? 0; });
+  document.querySelectorAll("[data-select]").forEach((el) => { el.value = faults[el.dataset.select] ?? "NONE"; });
+}
+async function saveFaults() {
+  document.querySelectorAll("[data-flag]").forEach((el) => { faults[el.dataset.flag] = el.checked; });
+  document.querySelectorAll("[data-num]").forEach((el) => { faults[el.dataset.num] = Number(el.value) || 0; });
+  document.querySelectorAll("[data-select]").forEach((el) => { faults[el.dataset.select] = el.value; });
+  faults = await call("PUT", "/admin/faults", faults); editing = false; renderFaults();
+}
+function renderStats(s) {
+  const twice = s.executedMoreThanOnce;
+  $("stats").innerHTML = [["Операций получено", s.operations], ["Исполнений", s.executions],
+    ["Исполнено более одного раза", twice, twice > 0 ? "bad" : "ok"], ["Обращений к эмулятору", s.receipts],
+    ["Сообщений ждёт доставки", s.undeliveredMessages]]
+    .map(([label, value, cls]) => `<div class="stat"><b class="${cls || ""}">${value}</b>${label}</div>`).join("");
+}
+async function details(id) {
+  const d = await call("GET", "/admin/operations/" + id);
+  const receipts = d.receipts.map((r) => `<tr><td>${time(r.at)}</td><td>${esc(r.action)}</td><td>${r.http_status}</td><td>${esc(r.outcome)}</td><td class="mono">${esc(r.attempt_id)}</td></tr>`).join("");
+  const messages = d.messages.map((m) => `<tr><td>№ ${m.seq}</td><td>${time(m.created_at)}</td><td>${m.delivered_at ? "доставлено " + time(m.delivered_at) : "ждёт до " + time(m.deliver_at)}</td><td>${m.attempts}</td></tr>`).join("");
+  const executions = d.executions.map((e) => `${time(e.executed_at)} — ${STATES[e.outcome] || e.outcome}`).join("; ") || "не исполнялась";
+  return `<tr class="details"><td colspan="6"><p><b>Исполнения:</b> ${executions}</p>
+    <p><b>Обращения</b> (у каждой попытки свой идентификатор)</p>
+    <table><thead><tr><th>Время</th><th>Действие</th><th>Ответ</th><th>Итог</th><th>Идентификатор попытки</th></tr></thead><tbody>${receipts}</tbody></table>
+    <p><b>Отправленные сообщения</b></p>
+    <table><thead><tr><th>Состояние</th><th>Создано</th><th>Доставка</th><th>Попыток</th></tr></thead><tbody>${messages}</tbody></table></td></tr>`;
+}
+async function renderOperations(list) {
+  let html = "";
+  for (const o of list) {
+    html += `<tr data-op="${o.operation_id}" style="cursor:pointer"><td>${time(o.received_at)}</td><td class="mono">${o.operation_id}</td>
+      <td>${esc(o.recipient)}</td><td><span class="state">${STATES[o.state] || o.state}</span> ${esc(o.result_message || "")}</td>
+      <td class="num">${o.deliveries}</td><td class="num ${o.executions > 1 ? "bad" : ""}">${o.executions}</td></tr>`;
+    if (opened === o.operation_id) html += await details(o.operation_id);
+  }
+  $("operations").innerHTML = html || `<tr><td colspan="6" class="muted">Операций пока нет. Создайте задание в основном приложении.</td></tr>`;
+}
+async function refresh() {
+  try {
+    const [f, s, ops] = await Promise.all([call("GET", "/admin/faults"), call("GET", "/admin/stats"), call("GET", "/admin/operations?limit=50")]);
+    faults = f; renderFaults(); renderStats(s); await renderOperations(ops); $("error").textContent = "";
+  } catch (e) { $("error").textContent = e.message; }
+}
+$("scenarios").innerHTML = SCENARIOS.map(([name, label]) => `<button data-scenario="${name}">${label}</button>`).join("");
+document.addEventListener("click", async (e) => {
+  const scenario = e.target.dataset?.scenario;
+  if (scenario) { faults = await call("POST", "/admin/scenarios/" + scenario); editing = false; renderFaults(); return; }
+  const row = e.target.closest("tr[data-op]");
+  if (row) { opened = opened === row.dataset.op ? null : row.dataset.op; refresh(); }
+});
+document.addEventListener("change", (e) => { if (e.target.matches("[data-flag],[data-num],[data-select]")) saveFaults(); });
+document.addEventListener("focusin", (e) => { if (e.target.matches("[data-num]")) editing = true; });
+refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+</script>
+</body>
+</html>
