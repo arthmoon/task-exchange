@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: exchange-emulator
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/emulator}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: ${DB_POOL:20}
+  threads:
+    virtual:
+      enabled: true
+server:
+  port: ${PORT:8090}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+emulator:
+  api-key: ${EXTERNAL_API_KEY:demo-external-key}
+  callback-url: ${CALLBACK_URL:http://localhost:8080/api/external/events}
+  callback-key: ${CALLBACK_KEY:demo-callback-key}
+  execution-delay: ${EXECUTION_DELAY:3s}
+  workers-enabled: ${WORKERS_ENABLED:true}

@@ -1,0 +1,48 @@
+spring:
+  application:
+    name: exchange-app
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/exchange}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: ${DB_POOL:20}
+  flyway:
+    enabled: true
+  threads:
+    virtual:
+      enabled: true
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+exchange:
+  external:
+    base-url: ${EXTERNAL_URL:http://localhost:8090}
+    api-key: ${EXTERNAL_API_KEY:demo-external-key}
+    callback-key: ${CALLBACK_KEY:demo-callback-key}
+    connect-timeout: ${EXTERNAL_CONNECT_TIMEOUT:2s}
+    request-timeout: ${EXTERNAL_REQUEST_TIMEOUT:5s}
+  delivery:
+    enabled: ${DELIVERY_ENABLED:true}
+    poll-interval: ${DELIVERY_POLL:500ms}
+    batch-size: ${DELIVERY_BATCH:20}
+    lease: ${DELIVERY_LEASE:30s}
+    backoff-base: ${BACKOFF_BASE:2s}
+    backoff-max: ${BACKOFF_MAX:60s}
+    stalled-after-attempts: ${STALLED_AFTER:8}
+  channel:
+    unavailable-after-failures: ${CHANNEL_FAILURES:5}
+    probe-interval: ${CHANNEL_PROBE:10s}
+    return-deferred-after: ${RETURN_DEFERRED_AFTER:60s}
+  reconcile:
+    result-overdue-after: ${RESULT_OVERDUE_AFTER:120s}
+    interval: ${RECONCILE_INTERVAL:60s}
+  auth:
+    token-ttl: 12h
+  demo:
+    users: ${DEMO_USERS:true}
