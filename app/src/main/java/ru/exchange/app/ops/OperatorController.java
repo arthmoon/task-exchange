@@ -108,7 +108,8 @@ public class OperatorController {
     public Map<String, Object> escalate(@AuthenticationPrincipal CurrentUser user, @PathVariable UUID id,
                                         @RequestBody(required = false) Note body) {
         user.require(Role.OPERATOR);
-        operator.escalateToChannel(user, id, body == null ? null : body.note());
+        String error = operator.returnToQueueForChannel(user, id, body == null ? null : body.note());
+        channel.open(ChannelService.IncidentKind.CONTRACT, null, error, id, user.login());
         return ok();
     }
 

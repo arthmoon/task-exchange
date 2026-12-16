@@ -114,14 +114,18 @@ public class DeliveryWorker {
                 .params(taskId, attemptId, kind, trigger).query(Long.class).single();
         Reply reply = "CANCEL".equals(kind) ? client.cancel(task.operationId(), attemptId)
                 : client.submit(task, attemptId);
-        tx.executeWithoutResult(s -> handle(taskId, kind, attemptRow, reply));
+        // изменения состояния канала выполняются после фиксации транзакции задания: так транзакция,
+        // удерживающая блокировку задания, никогда не ждёт блокировку канала, и взаимных блокировок нет
+        List<Runnable> afterCommit = new ArrayList<>();
+        tx.executeWithoutResult(s -> handle(taskId, kind, attemptRow, reply, afterCommit));
+        afterCommit.forEach(Runnable::run);
         if (reply.kind() == Reply.Kind.UNPARSEABLE) {
             // исход неизвестен: не шлём повторы вслепую, а уточняем состояние запросом
             statusCheck(taskId, "RECONCILE");
         }
     }
 
-    private void handle(UUID taskId, String kind, long attemptRow, Reply reply) {
+    private void handle(UUID taskId, String kind, long attemptRow, Reply reply, List<Runnable> after) {
         Task task = facts.lock(taskId);
         // пока шла попытка, действие могло смениться (например, инициатор запросил отмену)
         boolean current = jdbc.sql("select count(*) from delivery where task_id = ? and kind = ? and state = 'PENDING'")
@@ -131,7 +135,7 @@ public class DeliveryWorker {
 
         switch (reply.kind()) {
             case OK, TOO_LATE -> {
-                channel.recordSuccess();
+                after.add(channel::recordSuccess);
                 String source = cancel ? "ответ на запрос отмены" : "ответ на отправку";
                 if (reply.snapshot().duplicate()) {
                     source += " (внешняя система сообщила, что операция уже была получена ранее)";
@@ -145,7 +149,7 @@ public class DeliveryWorker {
                 }
             }
             case REJECTED_CONTENT -> {
-                channel.recordSuccess();
+                after.add(channel::recordSuccess);
                 if (current && !cancel && !task.status().isFinal()) {
                     jdbc.sql("""
                                     update task set status = 'REJECTED', updated_at = now(), finished_at = now(),
@@ -160,11 +164,11 @@ public class DeliveryWorker {
                             ProblemKind.DELIVERY_STALLED, ProblemKind.UNKNOWN_OUTCOME,
                             ProblemKind.TECHNICAL_REJECTION);
                 } else if (current) {
-                    retryLater(taskId, kind, reply, false);
+                    retryLater(taskId, kind, reply, false, after);
                 }
             }
             case REJECTED_TECHNICAL, UNKNOWN_OPERATION -> {
-                channel.recordSuccess();
+                after.add(channel::recordSuccess);
                 if (current && !cancel && !task.status().isFinal()) {
                     jdbc.sql("update task set status = 'OPERATOR_REVIEW', updated_at = now() where id = ?")
                             .param(taskId).update();
@@ -180,12 +184,12 @@ public class DeliveryWorker {
                     }
                     problems.open(ProblemKind.TECHNICAL_REJECTION, taskId, reply.describe());
                 } else if (current) {
-                    retryLater(taskId, kind, reply, false);
+                    retryLater(taskId, kind, reply, false, after);
                 }
             }
             case TEMPORARY -> {
                 if (current) {
-                    retryLater(taskId, kind, reply, true);
+                    retryLater(taskId, kind, reply, true, after);
                 }
             }
             case CHANNEL_ACCESS, CHANNEL_CONTRACT -> {
@@ -196,14 +200,14 @@ public class DeliveryWorker {
                                     """)
                             .params(reply.describe(), taskId).update();
                 }
-                channel.open(reply.kind() == Reply.Kind.CHANNEL_ACCESS ? ChannelService.IncidentKind.ACCESS
-                        : ChannelService.IncidentKind.CONTRACT, reply.httpStatus(), reply.describe(), taskId,
-                        History.SYSTEM);
+                after.add(() -> channel.open(reply.kind() == Reply.Kind.CHANNEL_ACCESS
+                        ? ChannelService.IncidentKind.ACCESS : ChannelService.IncidentKind.CONTRACT,
+                        reply.httpStatus(), reply.describe(), taskId, History.SYSTEM));
             }
             case UNPARSEABLE -> {
-                channel.recordSuccess();
+                after.add(channel::recordSuccess);
                 if (current) {
-                    retryLater(taskId, kind, reply, false);
+                    retryLater(taskId, kind, reply, false, after);
                     problems.open(ProblemKind.UNKNOWN_OUTCOME, taskId,
                             "Ответ внешней системы не удалось разобрать; состояние уточняется запросом. "
                                     + reply.describe());
@@ -216,7 +220,8 @@ public class DeliveryWorker {
     }
 
     /** Повтор с растущей паузой; число попыток не ограничено (D05). */
-    private void retryLater(UUID taskId, String kind, Reply reply, boolean countsForChannel) {
+    private void retryLater(UUID taskId, String kind, Reply reply, boolean countsForChannel,
+                            List<Runnable> after) {
         int attempts = jdbc.sql("""
                         update delivery set attempts = attempts + 1, locked_until = null, last_error = ?,
                                last_error_at = now() where task_id = ? returning attempts
@@ -230,7 +235,7 @@ public class DeliveryWorker {
                     "Не удалось доставить с первой попытки, повторяем автоматически.");
         }
         if (countsForChannel) {
-            channel.recordTemporaryFailure(taskId, reply.describe());
+            after.add(() -> channel.recordTemporaryFailure(taskId, reply.describe()));
         }
         // задание не проходит, хотя канал в целом работает — показываем оператору, повторы продолжаются
         if (attempts >= props.delivery().stalledAfterAttempts() && !channel.isBlocked()) {

@@ -36,7 +36,9 @@ public class FactApplier {
     /** Блокирует строку задания до конца транзакции: все изменения одного задания идут строго по очереди. */
     @Transactional(propagation = Propagation.MANDATORY)
     public Task lock(UUID taskId) {
-        return jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ? for update")
+        // NO KEY UPDATE: ключ задания не меняется, поэтому вставка связанных строк (история, проблемы)
+        // другими транзакциями не ждёт эту блокировку
+        return jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ? for no key update")
                 .param(taskId).query(Task::map).single();
     }
 

@@ -83,9 +83,12 @@ public class OperatorService {
         problems.closeResolved(taskId, "Задание передано инициатору", ProblemKind.TECHNICAL_REJECTION);
     }
 
-    /** Оператор считает, что отказ вызван не заданием, а каналом: открывается сбой, задание возвращается в очередь. */
+    /**
+     * Оператор считает, что отказ вызван не заданием, а каналом: задание возвращается в очередь отправки.
+     * Возвращает текст для записи о сбое; сам сбой открывается вызывающим кодом после фиксации транзакции.
+     */
     @Transactional
-    public void escalateToChannel(CurrentUser user, UUID taskId, String note) {
+    public String returnToQueueForChannel(CurrentUser user, UUID taskId, String note) {
         Task task = facts.lock(taskId);
         if (task.status() != TaskStatus.OPERATOR_REVIEW) {
             throw ApiException.conflict("Действие доступно только для задания, которое разбирается оператором");
@@ -99,10 +102,9 @@ public class OperatorService {
                         """).param(taskId).update();
         problems.closeResolved(taskId, "Оператор определил, что причина — сбой канала",
                 ProblemKind.TECHNICAL_REJECTION);
-        channel.open(ChannelService.IncidentKind.CONTRACT, null,
-                "Открыт оператором" + (note == null || note.isBlank() ? "" : ": " + note.trim())
-                        + (last.isBlank() ? "" : ". Исходная ошибка — " + last), taskId, user.login());
         history.add(taskId, user.login(), "ESCALATED",
                 "Оператор определил, что причина — сбой канала. Задание будет отправлено после восстановления.");
+        return "Открыт оператором" + (note == null || note.isBlank() ? "" : ": " + note.trim())
+                + (last.isBlank() ? "" : ". Исходная ошибка — " + last);
     }
 }
