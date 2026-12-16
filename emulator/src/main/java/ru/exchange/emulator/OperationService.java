@@ -2,7 +2,6 @@ package ru.exchange.emulator;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.OffsetDateTime;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,8 +9,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import ru.exchange.emulator.OperationRepository.Op;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -22,20 +21,19 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class OperationService {
-    public record Op(UUID id, String state, long seq, OffsetDateTime updatedAt, String category, String code,
-                     String message, int executionCount, String recipient) {
-    }
-
     /** Итог обращения: HTTP-статус и тело ответа. */
     public record Result(int status, Map<String, Object> body) {
     }
 
-    private final JdbcClient jdbc;
+    private final OperationRepository operations;
+    private final MessageRepository messages;
     private final ObjectMapper json;
     private final EmulatorProperties props;
 
-    public OperationService(JdbcClient jdbc, ObjectMapper json, EmulatorProperties props) {
-        this.jdbc = jdbc;
+    public OperationService(OperationRepository operations, MessageRepository messages, ObjectMapper json,
+                            EmulatorProperties props) {
+        this.operations = operations;
+        this.messages = messages;
         this.json = json;
         this.props = props;
     }
@@ -60,14 +58,8 @@ public class OperationService {
         return Map.of("error", Map.of("code", code, "message", message, "retryable", retryable, "category", category));
     }
 
-    public Optional<Op> find(UUID id, boolean forUpdate) {
-        return jdbc.sql("select * from operation where operation_id = ?" + (forUpdate ? " for update" : ""))
-                .param(id)
-                .query((rs, n) -> new Op(rs.getObject("operation_id", UUID.class), rs.getString("state"),
-                        rs.getLong("seq"), rs.getObject("updated_at", OffsetDateTime.class),
-                        rs.getString("result_category"), rs.getString("result_code"),
-                        rs.getString("result_message"), rs.getInt("execution_count"), rs.getString("recipient")))
-                .optional();
+    public Optional<Op> find(UUID id) {
+        return operations.find(id, false);
     }
 
     /** Приём операции. immediate — исполнить сразу (нужно для сценария «ответ потерян после исполнения»). */
@@ -84,10 +76,9 @@ public class OperationService {
                     "TECHNICAL"));
         }
         String hash = sha(json.writeValueAsString(node));
-        Optional<Op> existing = find(id, true);
+        Optional<Op> existing = operations.find(id, true);
         if (existing.isPresent()) {
-            String known = jdbc.sql("select payload_hash from operation where operation_id = ?")
-                    .param(id).query(String.class).single();
+            String known = existing.get().payloadHash();
             if (!known.equals(hash) && !"-".equals(known)) {
                 return new Result(409, error("PAYLOAD_MISMATCH",
                         "Операция с таким идентификатором уже получена с другим содержанием", false, "TECHNICAL"));
@@ -117,14 +108,9 @@ public class OperationService {
         if (immediate) {
             delayMs = 0;
         }
-        int inserted = jdbc.sql("""
-                        insert into operation (operation_id, payload, payload_hash, recipient, state, seq, execute_at)
-                        values (?, ?, ?, ?, 'RECEIVED', 1, now() + make_interval(secs => ?))
-                        on conflict (operation_id) do nothing
-                        """)
-                .params(id, body, hash, recipient, (double) delayMs / 1000).update();
-        Op op = find(id, true).orElseThrow();
-        if (inserted == 0) {
+        boolean inserted = operations.insertReceived(id, body, hash, recipient, delayMs / 1000.0);
+        Op op = operations.find(id, true).orElseThrow();
+        if (!inserted) {
             return new Result(200, snapshot(op, true));
         }
         // сообщение «получено» при заказанной перестановке приходит позже результата
@@ -142,13 +128,10 @@ public class OperationService {
      */
     @Transactional
     public Result cancel(UUID id) {
-        Optional<Op> existing = find(id, true);
+        Optional<Op> existing = operations.find(id, true);
         if (existing.isEmpty()) {
-            jdbc.sql("""
-                            insert into operation (operation_id, payload, payload_hash, state, seq)
-                            values (?, '{}', '-', 'CANCELLED', 1) on conflict (operation_id) do nothing
-                            """).param(id).update();
-            Op op = find(id, true).orElseThrow();
+            operations.insertCancelledTombstone(id);
+            Op op = operations.find(id, true).orElseThrow();
             if ("CANCELLED".equals(op.state())) {
                 enqueue(op, 0, false);
                 return new Result(200, snapshot(op, false));
@@ -160,11 +143,8 @@ public class OperationService {
             case "CANCELLED":
                 return new Result(200, snapshot(op, true));
             case "RECEIVED":
-                jdbc.sql("""
-                                update operation set state = 'CANCELLED', seq = seq + 1, updated_at = now(),
-                                       execute_at = null where operation_id = ?
-                                """).param(id).update();
-                Op cancelled = find(id, false).orElseThrow();
+                operations.markCancelled(id);
+                Op cancelled = operations.find(id, false).orElseThrow();
                 enqueue(cancelled, 0, false);
                 return new Result(200, snapshot(cancelled, false));
             default:
@@ -182,21 +162,12 @@ public class OperationService {
         String fail = marker.contains("EXEC-TECH") ? "TECHNICAL" : marker.contains("EXEC-FAIL") ? "CONTENT"
                 : faults.failExecution == null ? "NONE" : faults.failExecution;
         String state = "NONE".equals(fail) ? "COMPLETED" : "FAILED";
-        jdbc.sql("insert into execution (operation_id, outcome) values (?, ?)").params(op.id(), state).update();
-        jdbc.sql("""
-                        update operation set state = ?, seq = seq + 1, updated_at = now(), execute_at = null,
-                               execution_count = execution_count + 1,
-                               result_category = ?, result_code = ?, result_message = ?
-                        where operation_id = ?
-                        """)
-                .params(state,
-                        "NONE".equals(fail) ? null : fail,
-                        "CONTENT".equals(fail) ? "INSUFFICIENT_FUNDS" : "TECHNICAL".equals(fail) ? "INTERNAL_FAILURE" : null,
-                        "CONTENT".equals(fail) ? "Недостаточно средств на счёте"
-                                : "TECHNICAL".equals(fail) ? "Внутренний сбой при обработке" : null,
-                        op.id())
-                .update();
-        Op done = find(op.id(), false).orElseThrow();
+        operations.recordExecution(op.id(), state,
+                "NONE".equals(fail) ? null : fail,
+                "CONTENT".equals(fail) ? "INSUFFICIENT_FUNDS" : "TECHNICAL".equals(fail) ? "INTERNAL_FAILURE" : null,
+                "CONTENT".equals(fail) ? "Недостаточно средств на счёте"
+                        : "TECHNICAL".equals(fail) ? "Внутренний сбой при обработке" : null);
+        Op done = operations.find(op.id(), false).orElseThrow();
         enqueue(done, faults.resultDelaySeconds, faults.duplicateResult || marker.contains("DUP"));
         return done;
     }
@@ -207,34 +178,19 @@ public class OperationService {
         UUID eventId = UUID.randomUUID();
         body.put("eventId", eventId.toString());
         String text = json.writeValueAsString(body);
+        // повтор — то же сообщение с тем же идентификатором, отправленное ещё раз
         for (int i = 0; i < (twice ? 2 : 1); i++) {
-            jdbc.sql("""
-                            insert into outbound_event (event_id, operation_id, seq, body, deliver_at)
-                            values (?, ?, ?, ?, now() + make_interval(secs => ?))
-                            """)
-                    .params(eventId, op.id(), op.seq(), text, delaySeconds + i).update();
+            messages.enqueue(eventId, op.id(), op.seq(), text, delaySeconds + i);
         }
     }
 
     public List<UUID> claimDue(int limit) {
-        return jdbc.sql("""
-                        update operation set execute_at = now() + interval '30 seconds'
-                        where operation_id in (select operation_id from operation
-                                               where state = 'RECEIVED' and execute_at <= now()
-                                               order by execute_at limit ? for update skip locked)
-                        returning operation_id
-                        """)
-                .param(limit).query(UUID.class).list();
+        return operations.claimDue(limit);
     }
 
     @Transactional
     public void executeIfReceived(UUID id, Faults faults) {
-        find(id, true).filter(op -> "RECEIVED".equals(op.state())).ifPresent(op -> execute(op, faults));
-    }
-
-    public void receipt(String operationId, String attemptId, String action, int status, String outcome) {
-        jdbc.sql("insert into receipt (operation_id, attempt_id, action, http_status, outcome) values (?, ?, ?, ?, ?)")
-                .params(operationId, attemptId, action, status, outcome).update();
+        operations.find(id, true).filter(op -> "RECEIVED".equals(op.state())).ifPresent(op -> execute(op, faults));
     }
 
     private static String sha(String s) {

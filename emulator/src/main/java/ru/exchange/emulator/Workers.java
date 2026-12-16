@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -19,14 +18,15 @@ import org.springframework.stereotype.Component;
 public class Workers {
     private static final Logger log = LoggerFactory.getLogger(Workers.class);
 
-    private final JdbcClient jdbc;
+    private final MessageRepository messages;
     private final OperationService ops;
-    private final FaultStore faults;
+    private final FaultRepository faults;
     private final EmulatorProperties props;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
 
-    public Workers(JdbcClient jdbc, OperationService ops, FaultStore faults, EmulatorProperties props) {
-        this.jdbc = jdbc;
+    public Workers(MessageRepository messages, OperationService ops, FaultRepository faults,
+                   EmulatorProperties props) {
+        this.messages = messages;
         this.ops = ops;
         this.faults = faults;
         this.props = props;
@@ -52,23 +52,13 @@ public class Workers {
         }
     }
 
-    private record Event(long id, String body) {
-    }
-
     /** Сообщения доставляются, пока получатель не ответит 2xx. */
     @Scheduled(fixedDelay = 200)
     public void deliverEvents() {
         if (!props.workersEnabled()) {
             return;
         }
-        List<Event> due = jdbc.sql("""
-                        update outbound_event set deliver_at = now() + interval '10 seconds'
-                        where id in (select id from outbound_event
-                                     where delivered_at is null and deliver_at <= now()
-                                     order by deliver_at, id limit 50 for update skip locked)
-                        returning id, body
-                        """)
-                .query((rs, n) -> new Event(rs.getLong(1), rs.getString(2))).list();
+        var due = messages.claimDue(50);
         if (due.isEmpty()) {
             return;
         }
@@ -78,17 +68,12 @@ public class Workers {
             faults.put(f);
             post("%%% сообщение повреждено при передаче %%%");
         }
-        for (Event e : due) {
+        for (var e : due) {
             String error = post(e.body());
             if (error == null) {
-                jdbc.sql("update outbound_event set delivered_at = now(), attempts = attempts + 1 where id = ?")
-                        .param(e.id()).update();
+                messages.delivered(e.id());
             } else {
-                jdbc.sql("""
-                                update outbound_event set attempts = attempts + 1, last_error = ?,
-                                       deliver_at = now() + make_interval(secs => least(30, power(2, attempts)))
-                                where id = ?
-                                """).params(error, e.id()).update();
+                messages.failed(e.id(), error);
             }
         }
     }

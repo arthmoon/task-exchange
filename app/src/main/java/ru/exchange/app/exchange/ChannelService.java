@@ -1,17 +1,16 @@
 package ru.exchange.app.exchange;
 
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.exchange.app.common.ApiException;
 import ru.exchange.app.config.AppProperties;
+import ru.exchange.app.exchange.ChannelRepository.Incident;
 import ru.exchange.app.ops.ProblemService;
 import ru.exchange.app.task.History;
 
@@ -39,35 +38,35 @@ public class ChannelService {
         }
     }
 
-    private final JdbcClient jdbc;
-    private final AppProperties props;
+    private final ChannelRepository channel;
+    private final DeliveryRepository deliveries;
+    private final History history;
     private final ProblemService problems;
+    private final AppProperties props;
 
-    public ChannelService(JdbcClient jdbc, AppProperties props, ProblemService problems) {
-        this.jdbc = jdbc;
-        this.props = props;
+    public ChannelService(ChannelRepository channel, DeliveryRepository deliveries, History history,
+                          ProblemService problems, AppProperties props) {
+        this.channel = channel;
+        this.deliveries = deliveries;
+        this.history = history;
         this.problems = problems;
+        this.props = props;
     }
 
     public boolean isBlocked() {
-        return "BLOCKED".equals(jdbc.sql("select state from channel_state where id = 1").query(String.class).single());
+        return channel.isBlocked();
     }
 
     /** Внешняя система ответила осмысленно — счётчик подряд идущих неудач сбрасывается. */
     public void recordSuccess() {
-        jdbc.sql("update channel_state set consecutive_failures = 0 where id = 1 and consecutive_failures <> 0")
-                .update();
+        channel.resetFailures();
     }
 
     /** Временная неудача. Если их набралось подряд больше порога — открывается сбой «недоступность». */
     @Transactional
     public void recordTemporaryFailure(UUID taskId, String error) {
-        var row = jdbc.sql("""
-                        update channel_state set consecutive_failures = consecutive_failures + 1
-                        where id = 1 returning consecutive_failures, state
-                        """)
-                .query((rs, n) -> new Object[] {rs.getInt(1), rs.getString(2)}).single();
-        if ((Integer) row[0] >= props.channel().unavailableAfterFailures() && "OPEN".equals(row[1])) {
+        var failures = channel.incrementFailures();
+        if (failures.consecutive() >= props.channel().unavailableAfterFailures() && !failures.blocked()) {
             open(IncidentKind.UNAVAILABLE, null, error, taskId, History.SYSTEM);
         }
     }
@@ -75,149 +74,86 @@ public class ChannelService {
     /** Открывает сбой канала; если сбой уже идёт — только обновляет последнюю ошибку. */
     @Transactional
     public void open(IncidentKind kind, Integer httpStatus, String error, UUID triggerTaskId, String by) {
-        String state = jdbc.sql("select state from channel_state where id = 1 for update")
-                .query(String.class).single();
-        if ("BLOCKED".equals(state)) {
-            jdbc.sql("update channel_incident set last_error = ? where closed_at is null").param(error).update();
+        if (channel.lockAndCheckBlocked()) {
+            channel.setActiveError(error);
             return;
         }
-        int waiting = jdbc.sql("select count(*) from delivery where state = 'PENDING'").query(Integer.class).single();
-        long id = jdbc.sql("""
-                        insert into channel_incident (kind, opened_by, http_status, last_error, trigger_task_id,
-                                                      waiting_at_open)
-                        values (?, ?, ?, ?, ?, ?) returning id
-                        """)
-                .params(kind.name(), by, httpStatus, error, triggerTaskId, waiting)
-                .query(Long.class).single();
-        jdbc.sql("""
-                        update channel_state set state = 'BLOCKED', incident_id = ?, updated_at = now(),
-                               next_probe_at = now() + make_interval(secs => ?) where id = 1
-                        """)
-                .params(id, (double) props.channel().probeInterval().toMillis() / 1000).update();
+        long id = channel.insertIncident(kind.name(), by, httpStatus, error, triggerTaskId,
+                deliveries.countWaiting());
+        channel.block(id, seconds(props.channel().probeInterval()));
         // в истории каждого ожидающего задания видно, что оно ждёт из-за сбоя канала
-        jdbc.sql("""
-                        insert into task_event (task_id, actor, type, message, public)
-                        select task_id, ?, 'CHANNEL_BLOCKED', ?, true from delivery where state = 'PENDING'
-                        """)
-                .params(History.SYSTEM, "Отправка приостановлена: сбой канала № " + id + " — " + kind.label()
-                        + ". Задание будет отправлено автоматически после восстановления.")
-                .update();
+        history.addForWaitingTasks("CHANNEL_BLOCKED", "Отправка приостановлена: сбой канала № " + id + " — "
+                + kind.label() + ". Задание будет отправлено автоматически после восстановления.");
         log.warn("Открыт сбой канала №{}: {} ({})", id, kind, error);
     }
 
-    public record Incident(long id, String kind, String kindLabel, OffsetDateTime openedAt, String openedBy,
-                           Integer httpStatus, String lastError, UUID triggerTaskId, int waitingAtOpen,
-                           OffsetDateTime closedAt, String closedBy, String closeReason, Integer waitingAtClose,
-                           OffsetDateTime deferredReturnedAt) {
-    }
-
     public Optional<Incident> active() {
-        return jdbc.sql("select * from channel_incident where closed_at is null").query(ChannelService::map).optional();
+        return channel.activeIncident();
     }
 
     public List<Incident> journal(int limit) {
-        return jdbc.sql("select * from channel_incident order by id desc limit ?").param(limit)
-                .query(ChannelService::map).list();
+        return channel.journal(limit);
     }
 
     public Map<String, Object> status() {
-        var active = active();
-        long waiting = jdbc.sql("select count(*) from delivery where state = 'PENDING'").query(Long.class).single();
-        return active.<Map<String, Object>>map(i -> Map.of("state", "BLOCKED", "incident", i, "waiting", waiting))
+        int waiting = deliveries.countWaiting();
+        return active().<Map<String, Object>>map(i -> Map.of("state", "BLOCKED", "incident", i, "waiting", waiting))
                 .orElseGet(() -> Map.of("state", "OPEN", "waiting", waiting));
     }
 
     /** Закрывает сбой и возобновляет отправку: накопившаяся очередь уходит сама. */
     @Transactional
     public void close(String by, String reason) {
-        String state = jdbc.sql("select state from channel_state where id = 1 for update")
-                .query(String.class).single();
-        if (!"BLOCKED".equals(state)) {
+        if (!channel.lockAndCheckBlocked()) {
             return;
         }
-        int waiting = jdbc.sql("select count(*) from delivery where state = 'PENDING'").query(Integer.class).single();
-        long id = jdbc.sql("""
-                        update channel_incident set closed_at = now(), closed_by = ?, close_reason = ?,
-                               waiting_at_close = ? where closed_at is null returning id
-                        """)
-                .params(by, reason, waiting).query(Long.class).single();
-        jdbc.sql("""
-                        update channel_state set state = 'OPEN', incident_id = null, consecutive_failures = 0,
-                               next_probe_at = null, updated_at = now() where id = 1
-                        """).update();
-        jdbc.sql("""
-                        insert into task_event (task_id, actor, type, message, public)
-                        select task_id, ?, 'CHANNEL_RESUMED', ?, true from delivery where state = 'PENDING'
-                        """)
-                .params(History.SYSTEM, "Канал восстановлен (сбой № " + id + "), отправка возобновлена.")
-                .update();
-        jdbc.sql("update delivery set next_attempt_at = now(), locked_until = null where state = 'PENDING'").update();
+        long id = channel.closeActiveIncident(by, reason, deliveries.countWaiting());
+        channel.unblock();
+        history.addForWaitingTasks("CHANNEL_RESUMED", "Канал восстановлен (сбой № " + id + "), отправка возобновлена.");
+        deliveries.makeAllDueNow();
         log.info("Сбой канала №{} закрыт: {}", id, reason);
     }
 
     /** Оператор сообщает, что причина устранена: проверяем канал пробным обращением. */
-    public void resume(ExternalClient client, String by) {
-        var incident = active().orElseThrow(() -> ApiException.conflict("Канал уже работает"));
-        Reply reply = client.ping();
+    public void resume(ExternalSystem external, String by) {
+        if (active().isEmpty()) {
+            throw ApiException.conflict("Канал уже работает");
+        }
+        Reply reply = external.ping();
         if (reply.kind() == Reply.Kind.OK) {
             close(by, "Возобновлён оператором, пробное обращение прошло");
             return;
         }
-        jdbc.sql("update channel_incident set last_error = ? where id = ?")
-                .params("Пробное обращение не прошло — " + reply.describe(), incident.id()).update();
+        channel.setActiveError("Пробное обращение не прошло — " + reply.describe());
         throw ApiException.conflict("Канал не восстановлен: пробное обращение не прошло — " + reply.describe());
     }
 
     /** Недоступность восстанавливается сама: раз в интервал делаем пробное обращение. */
-    public void probeIfDue(ExternalClient client) {
-        var due = jdbc.sql("""
-                        select i.id from channel_state s join channel_incident i on i.id = s.incident_id
-                        where s.id = 1 and s.state = 'BLOCKED' and i.kind = 'UNAVAILABLE' and s.next_probe_at <= now()
-                        """)
-                .query(Long.class).optional();
-        if (due.isEmpty()) {
+    public void probeIfDue(ExternalSystem external) {
+        if (!channel.unavailableProbeDue()) {
             return;
         }
-        Reply reply = client.ping();
+        Reply reply = external.ping();
         if (reply.kind() == Reply.Kind.OK) {
             close(History.SYSTEM, "Пробное обращение прошло, канал восстановлен автоматически");
         } else {
-            jdbc.sql("""
-                            update channel_state set next_probe_at = now() + make_interval(secs => ?)
-                            where id = 1 and state = 'BLOCKED'
-                            """)
-                    .param((double) props.channel().probeInterval().toMillis() / 1000).update();
-            jdbc.sql("update channel_incident set last_error = ? where id = ?")
-                    .params(reply.describe(), due.get()).update();
+            channel.scheduleProbe(seconds(props.channel().probeInterval()));
+            channel.setActiveError(reply.describe());
         }
     }
 
     /** Возврат проблем, отложенных во время сбоя, после паузы на то, чтобы обмен догнал накопившееся (D06). */
     public void returnDeferredIfDue() {
-        List<Long> ids = jdbc.sql("""
-                        select id from channel_incident
-                        where closed_at is not null and deferred_returned_at is null
-                          and closed_at <= now() - make_interval(secs => ?)
-                        """)
-                .param((double) props.channel().returnDeferredAfter().toMillis() / 1000)
-                .query(Long.class).list();
-        for (Long id : ids) {
+        for (Long id : channel.closedAwaitingReturn(seconds(props.channel().returnDeferredAfter()))) {
             int n = problems.returnDeferredAfterIncident(id);
-            jdbc.sql("update channel_incident set deferred_returned_at = now() where id = ?").param(id).update();
+            channel.markDeferredReturned(id);
             if (n > 0) {
                 log.info("После сбоя канала №{} в текущие возвращено отложенных проблем: {}", id, n);
             }
         }
     }
 
-    private static Incident map(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
-        IncidentKind kind = IncidentKind.valueOf(rs.getString("kind"));
-        return new Incident(rs.getLong("id"), kind.name(), kind.label(),
-                rs.getObject("opened_at", OffsetDateTime.class), rs.getString("opened_by"),
-                (Integer) rs.getObject("http_status"), rs.getString("last_error"),
-                rs.getObject("trigger_task_id", UUID.class), rs.getInt("waiting_at_open"),
-                rs.getObject("closed_at", OffsetDateTime.class), rs.getString("closed_by"),
-                rs.getString("close_reason"), (Integer) rs.getObject("waiting_at_close"),
-                rs.getObject("deferred_returned_at", OffsetDateTime.class));
+    private static double seconds(java.time.Duration d) {
+        return d.toMillis() / 1000.0;
     }
 }

@@ -16,12 +16,9 @@ import ru.exchange.app.task.Task;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * Клиент внешней системы. Контракт описан в docs/contract.md.
- * Каждое обращение несёт постоянный идентификатор операции и собственный идентификатор попытки.
- */
+/** Реализация порта внешней системы по HTTP. Контракт описан в docs/contract.md. */
 @Component
-public class ExternalClient {
+public class HttpExternalSystem implements ExternalSystem {
     private static final Set<Integer> TEMPORARY = Set.of(408, 425, 429, 500, 502, 503, 504);
     private static final Set<Integer> CONTRACT = Set.of(404, 405, 415, 501, 505);
 
@@ -29,12 +26,13 @@ public class ExternalClient {
     private final AppProperties.External cfg;
     private final ObjectMapper json;
 
-    public ExternalClient(AppProperties props, ObjectMapper json) {
+    public HttpExternalSystem(AppProperties props, ObjectMapper json) {
         this.cfg = props.external();
         this.json = json;
         this.http = HttpClient.newBuilder().connectTimeout(cfg.connectTimeout()).build();
     }
 
+    @Override
     public Reply submit(Task task, UUID attemptId) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("kind", task.kind());
@@ -45,16 +43,18 @@ public class ExternalClient {
                 .PUT(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload), StandardCharsets.UTF_8)));
     }
 
+    @Override
     public Reply cancel(UUID operationId, UUID attemptId) {
         return send(request("/api/v1/operations/" + operationId + "/cancel", attemptId)
                 .POST(HttpRequest.BodyPublishers.noBody()));
     }
 
+    @Override
     public Reply status(UUID operationId, UUID attemptId) {
         return send(request("/api/v1/operations/" + operationId, attemptId).GET());
     }
 
-    /** Пробное обращение для проверки канала: проходит ту же проверку доступа, что и рабочие запросы. */
+    @Override
     public Reply ping() {
         try {
             HttpResponse<String> res = http.send(request("/api/v1/ping", UUID.randomUUID()).GET().build(),

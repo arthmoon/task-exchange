@@ -4,7 +4,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,11 +20,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/admin")
 public class AdminController {
-    private final JdbcClient jdbc;
-    private final FaultStore faults;
+    private final OperationRepository operations;
+    private final MessageRepository messages;
+    private final ReceiptRepository receipts;
+    private final FaultRepository faults;
 
-    public AdminController(JdbcClient jdbc, FaultStore faults) {
-        this.jdbc = jdbc;
+    public AdminController(OperationRepository operations, MessageRepository messages, ReceiptRepository receipts,
+                           FaultRepository faults) {
+        this.operations = operations;
+        this.messages = messages;
+        this.receipts = receipts;
         this.faults = faults;
     }
 
@@ -88,47 +92,25 @@ public class AdminController {
 
     @GetMapping("/stats")
     public Map<String, Object> stats() {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("operations", jdbc.sql("select count(*) from operation").query(Long.class).single());
-        m.put("executions", jdbc.sql("select count(*) from execution").query(Long.class).single());
-        m.put("executedMoreThanOnce", jdbc.sql("""
-                select count(*) from (select operation_id from execution group by operation_id having count(*) > 1) x
-                """).query(Long.class).single());
-        m.put("receipts", jdbc.sql("select count(*) from receipt").query(Long.class).single());
-        m.put("undeliveredMessages", jdbc.sql("select count(*) from outbound_event where delivered_at is null")
-                .query(Long.class).single());
-        jdbc.sql("select state, count(*) from operation group by state")
-                .query((rs, n) -> m.put("state_" + rs.getString(1), rs.getLong(2))).list();
+        Map<String, Object> m = operations.stats();
+        m.put("receipts", receipts.count());
+        m.put("undeliveredMessages", messages.countUndelivered());
         return m;
     }
 
     @GetMapping("/operations")
     public List<Map<String, Object>> operations(@RequestParam(defaultValue = "50") int limit) {
-        return jdbc.sql("""
-                        select o.operation_id, o.recipient, o.state, o.seq, o.received_at, o.updated_at,
-                               o.result_code, o.result_message,
-                               (select count(*) from execution e where e.operation_id = o.operation_id) as executions,
-                               (select count(*) from receipt r where r.operation_id = o.operation_id::text
-                                                                 and r.action = 'SUBMIT') as deliveries
-                        from operation o order by o.received_at desc limit ?
-                        """)
-                .param(Math.min(Math.max(limit, 1), 500)).query().listOfRows();
+        return operations.recent(Math.min(Math.max(limit, 1), 500));
     }
 
     /** Подробности операции: исполнения, обращения с идентификаторами попыток, отправленные сообщения. */
     @GetMapping("/operations/{id}")
     public Map<String, Object> operation(@PathVariable UUID id) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("operation", jdbc.sql("select * from operation where operation_id = ?").param(id).query().listOfRows());
-        m.put("executions", jdbc.sql("select executed_at, outcome from execution where operation_id = ? order by id")
-                .param(id).query().listOfRows());
-        m.put("receipts", jdbc.sql("""
-                select at, attempt_id, action, http_status, outcome from receipt where operation_id = ? order by id
-                """).param(id.toString()).query().listOfRows());
-        m.put("messages", jdbc.sql("""
-                select event_id, seq, created_at, deliver_at, delivered_at, attempts, last_error
-                from outbound_event where operation_id = ? order by id
-                """).param(id).query().listOfRows());
+        m.put("operation", operations.row(id));
+        m.put("executions", operations.executions(id));
+        m.put("receipts", receipts.forOperation(id.toString()));
+        m.put("messages", messages.forOperation(id));
         return m;
     }
 }

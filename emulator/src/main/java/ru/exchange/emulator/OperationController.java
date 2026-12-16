@@ -21,11 +21,14 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/api/v1")
 public class OperationController {
     private final OperationService ops;
-    private final FaultStore faults;
+    private final FaultRepository faults;
+    private final ReceiptRepository receipts;
     private final EmulatorProperties props;
     private final ObjectMapper json;
 
-    public OperationController(OperationService ops, FaultStore faults, EmulatorProperties props, ObjectMapper json) {
+    public OperationController(OperationService ops, FaultRepository faults, ReceiptRepository receipts,
+                               EmulatorProperties props, ObjectMapper json) {
+        this.receipts = receipts;
         this.ops = ops;
         this.faults = faults;
         this.props = props;
@@ -55,7 +58,7 @@ public class OperationController {
             return log(id, attempt, "SUBMIT", 400, "MALFORMED_ID", reply(400, OperationService.error(
                     "MALFORMED_ID", "Идентификатор операции должен быть UUID", false, "TECHNICAL")));
         }
-        boolean lose = f.loseResponse || recipientHas(body, "LOSE-RESPONSE") && ops.find(opId, false).isEmpty();
+        boolean lose = f.loseResponse || recipientHas(body, "LOSE-RESPONSE") && ops.find(opId).isEmpty();
         OperationService.Result r = ops.receive(opId, body, f, lose);
         if (lose && r.status() / 100 == 2) {
             // операция принята и исполнена, но ответ до отправителя не доходит
@@ -97,7 +100,7 @@ public class OperationController {
             return blocked;
         }
         UUID opId = uuid(id);
-        var op = opId == null ? java.util.Optional.<OperationService.Op>empty() : ops.find(opId, false);
+        var op = opId == null ? java.util.Optional.<OperationRepository.Op>empty() : ops.find(opId);
         if (op.isEmpty()) {
             return log(id, attempt, "STATUS", 404, "UNKNOWN_OPERATION", reply(404, OperationService.error(
                     "UNKNOWN_OPERATION", "Операция с таким идентификатором не получена", false, "TECHNICAL")));
@@ -124,7 +127,7 @@ public class OperationController {
 
     private ResponseEntity<String> log(String id, String attempt, String action, int status, String outcome,
                                        ResponseEntity<String> response) {
-        ops.receipt(id, attempt, action, status, outcome);
+        receipts.insert(id, attempt, action, status, outcome);
         return response;
     }
 

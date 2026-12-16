@@ -49,7 +49,7 @@ public class TaskController {
     }
 
     @GetMapping("/{id}/events")
-    public List<TaskService.EventView> events(@AuthenticationPrincipal CurrentUser user, @PathVariable UUID id) {
+    public List<TaskEventRepository.Event> events(@AuthenticationPrincipal CurrentUser user, @PathVariable UUID id) {
         return tasks.events(user, id);
     }
 

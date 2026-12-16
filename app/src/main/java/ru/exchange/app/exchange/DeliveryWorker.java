@@ -10,7 +10,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -19,20 +18,22 @@ import ru.exchange.app.ops.ProblemKind;
 import ru.exchange.app.ops.ProblemService;
 import ru.exchange.app.task.History;
 import ru.exchange.app.task.Task;
+import ru.exchange.app.task.TaskRepository;
 import ru.exchange.app.task.TaskStatus;
 
 /**
- * Фоновая доставка. Строки очереди берутся с арендой (locked_until) через FOR UPDATE SKIP LOCKED,
- * обращение к внешней системе идёт вне транзакции. Если приложение остановится посреди попытки,
- * аренда истечёт и попытка повторится — это безопасно, потому что идентификатор операции постоянный.
+ * Фоновая доставка. Строки очереди берутся в аренду, обращение к внешней системе идёт вне транзакции.
+ * Если приложение остановится посреди попытки, аренда истечёт и попытка повторится — это безопасно,
+ * потому что идентификатор операции постоянный.
  */
 @Component
 public class DeliveryWorker {
     private static final Logger log = LoggerFactory.getLogger(DeliveryWorker.class);
 
-    private final JdbcClient jdbc;
+    private final TaskRepository tasks;
+    private final DeliveryRepository deliveries;
     private final TransactionTemplate tx;
-    private final ExternalClient client;
+    private final ExternalSystem external;
     private final ChannelService channel;
     private final FactApplier facts;
     private final ProblemService problems;
@@ -40,19 +41,18 @@ public class DeliveryWorker {
     private final AppProperties props;
     private final ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
 
-    public DeliveryWorker(JdbcClient jdbc, TransactionTemplate tx, ExternalClient client, ChannelService channel,
-                          FactApplier facts, ProblemService problems, History history, AppProperties props) {
-        this.jdbc = jdbc;
+    public DeliveryWorker(TaskRepository tasks, DeliveryRepository deliveries, TransactionTemplate tx,
+                          ExternalSystem external, ChannelService channel, FactApplier facts,
+                          ProblemService problems, History history, AppProperties props) {
+        this.tasks = tasks;
+        this.deliveries = deliveries;
         this.tx = tx;
-        this.client = client;
+        this.external = external;
         this.channel = channel;
         this.facts = facts;
         this.problems = problems;
         this.history = history;
         this.props = props;
-    }
-
-    private record Claimed(UUID taskId, String kind) {
     }
 
     @Scheduled(fixedDelayString = "${exchange.delivery.poll-interval}")
@@ -61,7 +61,7 @@ public class DeliveryWorker {
             return;
         }
         try {
-            channel.probeIfDue(client);
+            channel.probeIfDue(external);
             channel.returnDeferredIfDue();
             runOnce();
         } catch (Exception e) {
@@ -74,23 +74,10 @@ public class DeliveryWorker {
         if (channel.isBlocked()) {
             return 0;
         }
-        List<Claimed> batch = jdbc.sql("""
-                        update delivery d set locked_until = now() + make_interval(secs => ?)
-                        where d.task_id in (
-                            select task_id from delivery
-                            where state = 'PENDING' and next_attempt_at <= now()
-                              and (locked_until is null or locked_until < now())
-                            order by next_attempt_at
-                            limit ?
-                            for update skip locked)
-                        returning d.task_id, d.kind
-                        """)
-                .params((double) props.delivery().lease().toMillis() / 1000, props.delivery().batchSize())
-                .query((rs, n) -> new Claimed(rs.getObject(1, UUID.class), rs.getString(2)))
-                .list();
+        var batch = deliveries.claimDue(props.delivery().lease().toMillis() / 1000.0, props.delivery().batchSize());
         List<Future<?>> futures = new ArrayList<>();
-        for (Claimed c : batch) {
-            futures.add(pool.submit(() -> attempt(c.taskId(), c.kind(), "AUTO")));
+        for (var claimed : batch) {
+            futures.add(pool.submit(() -> attempt(claimed.taskId(), claimed.kind(), "AUTO")));
         }
         for (Future<?> f : futures) {
             try {
@@ -104,16 +91,11 @@ public class DeliveryWorker {
 
     /** Одна попытка доставки. У каждой попытки свой идентификатор для трассировки (D04). */
     public void attempt(UUID taskId, String kind, String trigger) {
-        Task task = jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ?")
-                .param(taskId).query(Task::map).single();
+        Task task = tasks.get(taskId);
         UUID attemptId = UUID.randomUUID();
-        long attemptRow = jdbc.sql("""
-                        insert into delivery_attempt (task_id, attempt_id, kind, trigger) values (?, ?, ?, ?)
-                        returning id
-                        """)
-                .params(taskId, attemptId, kind, trigger).query(Long.class).single();
-        Reply reply = "CANCEL".equals(kind) ? client.cancel(task.operationId(), attemptId)
-                : client.submit(task, attemptId);
+        long attemptRow = deliveries.startAttempt(taskId, attemptId, kind, trigger);
+        Reply reply = "CANCEL".equals(kind) ? external.cancel(task.operationId(), attemptId)
+                : external.submit(task, attemptId);
         // изменения состояния канала выполняются после фиксации транзакции задания: так транзакция,
         // удерживающая блокировку задания, никогда не ждёт блокировку канала, и взаимных блокировок нет
         List<Runnable> afterCommit = new ArrayList<>();
@@ -126,10 +108,9 @@ public class DeliveryWorker {
     }
 
     private void handle(UUID taskId, String kind, long attemptRow, Reply reply, List<Runnable> after) {
-        Task task = facts.lock(taskId);
+        Task task = tasks.lock(taskId);
         // пока шла попытка, действие могло смениться (например, инициатор запросил отмену)
-        boolean current = jdbc.sql("select count(*) from delivery where task_id = ? and kind = ? and state = 'PENDING'")
-                .params(taskId, kind).query(Integer.class).single() > 0;
+        boolean current = deliveries.isPending(taskId, kind);
         boolean cancel = "CANCEL".equals(kind);
         String outcome = reply.kind().name();
 
@@ -145,19 +126,15 @@ public class DeliveryWorker {
                 if (current) {
                     // внешняя система знает операцию: повторять это действие больше незачем,
                     // даже если её состояние не новее уже известного нам
-                    done(taskId);
+                    deliveries.done(taskId);
                 }
             }
             case REJECTED_CONTENT -> {
                 after.add(channel::recordSuccess);
                 if (current && !cancel && !task.status().isFinal()) {
-                    jdbc.sql("""
-                                    update task set status = 'REJECTED', updated_at = now(), finished_at = now(),
-                                           next_reconcile_at = null, reason_category = 'CONTENT',
-                                           reason_code = ?, reason_message = ? where id = ?
-                                    """)
-                            .params(reply.errorCode(), reply.message(), taskId).update();
-                    done(taskId);
+                    // отказ по содержанию адресуется инициатору: финальный статус «Отклонено»
+                    tasks.finish(taskId, TaskStatus.REJECTED, "CONTENT", reply.errorCode(), reply.message());
+                    deliveries.done(taskId);
                     history.add(taskId, History.EXTERNAL, "REJECTED",
                             "Внешняя система отклонила задание из-за содержания: " + reply.message() + ".");
                     problems.closeResolved(taskId, "Задание отклонено по содержанию",
@@ -170,13 +147,9 @@ public class DeliveryWorker {
             case REJECTED_TECHNICAL, UNKNOWN_OPERATION -> {
                 after.add(channel::recordSuccess);
                 if (current && !cancel && !task.status().isFinal()) {
-                    jdbc.sql("update task set status = 'OPERATOR_REVIEW', updated_at = now() where id = ?")
-                            .param(taskId).update();
-                    jdbc.sql("""
-                                    update delivery set state = 'HELD', locked_until = null, attempts = attempts + 1,
-                                           last_error = ?, last_error_at = now() where task_id = ?
-                                    """)
-                            .params(reply.describe(), taskId).update();
+                    // технический отказ адресуется оператору: повторы останавливаются до его решения
+                    tasks.setStatus(taskId, TaskStatus.OPERATOR_REVIEW);
+                    deliveries.hold(taskId, reply.describe());
                     if (task.status() != TaskStatus.OPERATOR_REVIEW) {
                         history.add(taskId, History.SYSTEM, "OPERATOR_REVIEW",
                                 "Внешняя система не приняла задание по технической причине. "
@@ -194,11 +167,7 @@ public class DeliveryWorker {
             }
             case CHANNEL_ACCESS, CHANNEL_CONTRACT -> {
                 if (current) {
-                    jdbc.sql("""
-                                    update delivery set locked_until = null, next_attempt_at = now(),
-                                           last_error = ?, last_error_at = now() where task_id = ?
-                                    """)
-                            .params(reply.describe(), taskId).update();
+                    deliveries.releaseAfterChannelError(taskId, reply.describe());
                 }
                 after.add(() -> channel.open(reply.kind() == Reply.Kind.CHANNEL_ACCESS
                         ? ChannelService.IncidentKind.ACCESS : ChannelService.IncidentKind.CONTRACT,
@@ -214,22 +183,16 @@ public class DeliveryWorker {
                 }
             }
         }
-        jdbc.sql("update delivery_attempt set finished_at = now(), outcome = ?, http_status = ?, detail = ? where id = ?")
-                .params(outcome, reply.httpStatus() > 0 ? reply.httpStatus() : null, reply.describe(), attemptRow)
-                .update();
+        deliveries.finishAttempt(attemptRow, outcome, reply.httpStatus() > 0 ? reply.httpStatus() : null,
+                reply.describe());
     }
 
     /** Повтор с растущей паузой; число попыток не ограничено (D05). */
     private void retryLater(UUID taskId, String kind, Reply reply, boolean countsForChannel,
                             List<Runnable> after) {
-        int attempts = jdbc.sql("""
-                        update delivery set attempts = attempts + 1, locked_until = null, last_error = ?,
-                               last_error_at = now() where task_id = ? returning attempts
-                        """)
-                .params(reply.describe(), taskId).query(Integer.class).single();
+        int attempts = deliveries.registerFailure(taskId, reply.describe());
         Duration pause = reply.retryAfter() != null ? reply.retryAfter() : backoff(attempts);
-        jdbc.sql("update delivery set next_attempt_at = now() + make_interval(secs => ?) where task_id = ?")
-                .params((double) pause.toMillis() / 1000, taskId).update();
+        deliveries.scheduleNext(taskId, pause.toMillis() / 1000.0);
         if (attempts == 1) {
             history.add(taskId, History.SYSTEM, "DELIVERY_RETRY",
                     "Не удалось доставить с первой попытки, повторяем автоматически.");
@@ -253,29 +216,18 @@ public class DeliveryWorker {
         return Duration.ofMillis(pause + jitter);
     }
 
-    private void done(UUID taskId) {
-        jdbc.sql("update delivery set state = 'DONE', locked_until = null where task_id = ?").param(taskId).update();
-    }
-
     /** Запрос состояния операции; применяет более свежие сведения, если они есть. */
     public Reply statusCheck(UUID taskId, String trigger) {
-        Task task = jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ?")
-                .param(taskId).query(Task::map).single();
+        Task task = tasks.get(taskId);
         UUID attemptId = UUID.randomUUID();
-        long row = jdbc.sql("""
-                        insert into delivery_attempt (task_id, attempt_id, kind, trigger) values (?, ?, 'STATUS', ?)
-                        returning id
-                        """)
-                .params(taskId, attemptId, trigger).query(Long.class).single();
-        Reply reply = client.status(task.operationId(), attemptId);
+        long row = deliveries.startAttempt(taskId, attemptId, "STATUS", trigger);
+        Reply reply = external.status(task.operationId(), attemptId);
         tx.executeWithoutResult(s -> {
             if (reply.kind() == Reply.Kind.OK) {
-                facts.apply(facts.lock(taskId), reply.snapshot(), "запрос состояния (сверка)");
+                facts.apply(tasks.lock(taskId), reply.snapshot(), "запрос состояния (сверка)");
             }
-            jdbc.sql("update delivery_attempt set finished_at = now(), outcome = ?, http_status = ?, detail = ? where id = ?")
-                    .params(reply.kind().name(), reply.httpStatus() > 0 ? reply.httpStatus() : null,
-                            reply.describe(), row)
-                    .update();
+            deliveries.finishAttempt(row, reply.kind().name(), reply.httpStatus() > 0 ? reply.httpStatus() : null,
+                    reply.describe());
         });
         return reply;
     }

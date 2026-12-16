@@ -15,7 +15,7 @@ import ru.exchange.app.auth.CurrentUser;
 import ru.exchange.app.auth.Role;
 import ru.exchange.app.common.ApiException;
 import ru.exchange.app.exchange.ChannelService;
-import ru.exchange.app.exchange.ExternalClient;
+import ru.exchange.app.exchange.ExternalSystem;
 import ru.exchange.app.exchange.ReconcileService;
 
 /**
@@ -29,15 +29,15 @@ public class OperatorController {
     private final OperatorService operator;
     private final ChannelService channel;
     private final ReconcileService reconcile;
-    private final ExternalClient client;
+    private final ExternalSystem external;
 
     public OperatorController(ProblemService problems, OperatorService operator, ChannelService channel,
-                              ReconcileService reconcile, ExternalClient client) {
+                              ReconcileService reconcile, ExternalSystem external) {
         this.problems = problems;
         this.operator = operator;
         this.channel = channel;
         this.reconcile = reconcile;
-        this.client = client;
+        this.external = external;
     }
 
     public record Note(String note) {
@@ -134,7 +134,7 @@ public class OperatorController {
     }
 
     @GetMapping("/channel/incidents")
-    public List<ChannelService.Incident> incidents(@AuthenticationPrincipal CurrentUser user) {
+    public List<ru.exchange.app.exchange.ChannelRepository.Incident> incidents(@AuthenticationPrincipal CurrentUser user) {
         user.require(Role.OPERATOR, Role.OBSERVER);
         return channel.journal(100);
     }
@@ -142,7 +142,7 @@ public class OperatorController {
     @PostMapping("/channel/resume")
     public Map<String, Object> resume(@AuthenticationPrincipal CurrentUser user) {
         user.require(Role.OPERATOR);
-        channel.resume(client, user.login());
+        channel.resume(external, user.login());
         return ok();
     }
 

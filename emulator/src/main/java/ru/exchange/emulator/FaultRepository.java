@@ -1,17 +1,17 @@
 package ru.exchange.emulator;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 /** Настройки сбоев хранятся в базе эмулятора и переживают перезапуск. */
-@Component
-public class FaultStore {
+@Repository
+public class FaultRepository {
     private final JdbcClient jdbc;
     private final ObjectMapper json;
 
-    public FaultStore(JdbcClient jdbc, ObjectMapper json) {
+    public FaultRepository(JdbcClient jdbc, ObjectMapper json) {
         this.jdbc = jdbc;
         this.json = json;
     }

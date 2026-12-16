@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.exchange.app.config.AppProperties;
@@ -13,6 +12,7 @@ import ru.exchange.app.ops.ProblemKind;
 import ru.exchange.app.ops.ProblemService;
 import ru.exchange.app.task.History;
 import ru.exchange.app.task.Task;
+import ru.exchange.app.task.TaskRepository;
 import ru.exchange.app.task.TaskStatus;
 
 /** Сверка сведений двух систем (D07): состояние операции запрашивается у внешней системы и сравнивается с нашим. */
@@ -38,16 +38,19 @@ public class ReconcileService {
                              String message) {
     }
 
-    private final JdbcClient jdbc;
+    private final TaskRepository tasks;
+    private final DeliveryRepository deliveries;
     private final DeliveryWorker worker;
     private final ChannelService channel;
     private final ProblemService problems;
     private final History history;
     private final AppProperties props;
 
-    public ReconcileService(JdbcClient jdbc, DeliveryWorker worker, ChannelService channel,
-                            ProblemService problems, History history, AppProperties props) {
-        this.jdbc = jdbc;
+    public ReconcileService(TaskRepository tasks, DeliveryRepository deliveries, DeliveryWorker worker,
+                            ChannelService channel, ProblemService problems, History history,
+                            AppProperties props) {
+        this.tasks = tasks;
+        this.deliveries = deliveries;
         this.worker = worker;
         this.channel = channel;
         this.problems = problems;
@@ -56,16 +59,15 @@ public class ReconcileService {
     }
 
     public Comparison reconcile(UUID taskId, String trigger, String actor) {
-        Task before = load(taskId);
-        int sent = jdbc.sql("select count(*) from delivery_attempt where task_id = ? and kind <> 'STATUS'")
-                .param(taskId).query(Integer.class).single();
+        Task before = tasks.get(taskId);
+        int sent = deliveries.countSent(taskId);
         if (sent == 0) {
             return new Comparison(taskId, before.number(), before.status().name(), before.status().name(),
                     before.status().label(), null, null, null, Verdict.NOT_SENT,
                     "Задание ещё не отправлялось во внешнюю систему");
         }
         Reply reply = worker.statusCheck(taskId, trigger);
-        Task after = load(taskId);
+        Task after = tasks.get(taskId);
         Comparison c = compare(before, after, reply);
         history.technical(taskId, actor, "RECONCILE", "Сверка: " + c.message() + ".");
         return c;
@@ -120,13 +122,7 @@ public class ReconcileService {
 
     /** Массовая сверка незавершённых заданий, которые уже отправлялись. */
     public List<Comparison> reconcileUnfinished(String actor, int limit) {
-        List<UUID> ids = jdbc.sql("""
-                        select t.id from task t
-                        where t.status in ('SENDING', 'ACCEPTED', 'OPERATOR_REVIEW', 'CANCEL_REQUESTED')
-                          and exists (select 1 from delivery_attempt a where a.task_id = t.id and a.kind <> 'STATUS')
-                        order by t.created_at limit ?
-                        """)
-                .param(limit).query(UUID.class).list();
+        List<UUID> ids = tasks.unfinishedSent(limit);
         List<Comparison> result = new ArrayList<>();
         for (UUID id : ids) {
             result.add(reconcile(id, "RECONCILE", actor));
@@ -140,18 +136,11 @@ public class ReconcileService {
         if (!props.delivery().enabled() || channel.isBlocked()) {
             return;
         }
-        List<UUID> ids = jdbc.sql("""
-                        update task set next_reconcile_at = now() + make_interval(secs => ?)
-                        where id in (select id from task
-                                     where next_reconcile_at <= now() and status in ('ACCEPTED', 'CANCEL_REQUESTED')
-                                     order by next_reconcile_at limit 50 for update skip locked)
-                        returning id
-                        """)
-                .param((double) props.reconcile().interval().toMillis() / 1000).query(UUID.class).list();
+        List<UUID> ids = tasks.claimDueForReconcile(props.reconcile().interval().toMillis() / 1000.0, 50);
         for (UUID id : ids) {
             try {
                 Comparison c = reconcile(id, "RECONCILE", History.SYSTEM);
-                Task t = load(id);
+                Task t = tasks.get(id);
                 if (t.status() == TaskStatus.ACCEPTED) {
                     problems.open(ProblemKind.RESULT_OVERDUE, id,
                             "Задание принято в работу, но результата нет дольше ожидаемого. Последняя сверка: "
@@ -161,9 +150,5 @@ public class ReconcileService {
                 log.error("Автоматическая сверка задания {} не удалась", id, e);
             }
         }
-    }
-
-    private Task load(UUID id) {
-        return jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ?").param(id).query(Task::map).single();
     }
 }
