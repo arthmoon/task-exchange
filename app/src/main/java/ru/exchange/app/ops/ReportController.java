@@ -24,16 +24,18 @@ public class ReportController {
     @GetMapping("/report")
     public ReportService.Report report(@AuthenticationPrincipal CurrentUser user,
                                        @RequestParam(required = false) LocalDate from,
-                                       @RequestParam(required = false) LocalDate to) {
-        return reports.report(user, from, to, 500);
+                                       @RequestParam(required = false) LocalDate to,
+                                       @RequestParam(required = false) String zone) {
+        return reports.report(user, from, to, zone, 500);
     }
 
     @GetMapping("/report.csv")
     public ResponseEntity<String> csv(@AuthenticationPrincipal CurrentUser user,
                                       @RequestParam(required = false) LocalDate from,
-                                      @RequestParam(required = false) LocalDate to) {
+                                      @RequestParam(required = false) LocalDate to,
+                                      @RequestParam(required = false) String zone) {
         StringBuilder sb = new StringBuilder("﻿Номер;Инициатор;Вид;Получатель;Сумма;Создано;Выполнено\n");
-        for (var row : reports.report(user, from, to, 100_000).items()) {
+        for (var row : reports.report(user, from, to, zone, 100_000).items()) {
             sb.append(row.number()).append(';').append(cell(row.ownerName())).append(';').append(row.kind())
                     .append(';').append(cell(row.recipient())).append(';').append(row.amount()).append(';')
                     .append(row.createdAt()).append(';').append(row.finishedAt()).append('\n');

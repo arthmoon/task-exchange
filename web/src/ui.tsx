@@ -54,59 +54,98 @@ interface DialogProps {
   onClose: () => void;
 }
 
-/** Подтверждение действия, при необходимости с обязательным пояснением. */
+/**
+ * Подтверждение действия, при необходимости с обязательным пояснением.
+ * Построено на встроенном элементе dialog: фокус не уходит на страницу под окном и возвращается
+ * на открывшую кнопку после закрытия. Во время выполнения запроса окно не закрывается.
+ */
 export function Dialog({ title, children, confirmLabel, noteLabel, danger, onConfirm, onClose }: DialogProps) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const confirm = useRef<HTMLButtonElement>(null);
+  const element = useRef<HTMLDialogElement>(null);
+  const busyRef = useRef(false);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
+  // окно открывается один раз; перерисовки родителя (опрос данных) фокус не трогают
   useEffect(() => {
-    (field.current ?? confirm.current)?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const dialog = element.current;
+    // запоминаем, откуда открыли окно: к моменту закрытия оно уже убрано со страницы,
+    // и браузер сам фокус не вернёт
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      if (opener?.isConnected) {
+        opener.focus();
+      }
+    };
+  }, []);
+
+  const requestClose = () => {
+    if (!busyRef.current) {
+      closeRef.current();
+    }
+  };
 
   const submit = async () => {
     if (noteLabel && !note.trim()) {
       setError("Заполните пояснение.");
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       await onConfirm(note.trim());
-      onClose();
+      busyRef.current = false;
+      closeRef.current();
     } catch (e) {
+      busyRef.current = false;
       setError((e as Error).message);
       setBusy(false);
     }
   };
 
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
+    <dialog
+      ref={element}
+      className="dialog"
+      aria-label={title}
+      onCancel={(e) => {
+        // Escape: окно закрывает родитель, а не браузер, и только если запрос не выполняется
+        e.preventDefault();
+        requestClose();
+      }}
+      onMouseDown={(e) => e.target === element.current && requestClose()}
+    >
+      <div className="dialog-body">
         <h2>{title}</h2>
         {children && <div className="dialog-text">{children}</div>}
         {noteLabel && (
           <label className="field">
             <span>{noteLabel}</span>
-            <textarea ref={field} value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={500} />
+            <textarea autoFocus value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={500} />
           </label>
         )}
         <ErrorBox message={error} />
         <div className="actions end">
-          <button className="btn" onClick={onClose} disabled={busy}>
+          {/* у опасного действия первой в фокусе оказывается безопасная кнопка */}
+          <button className="btn" onClick={requestClose} disabled={busy} autoFocus={!noteLabel && danger}>
             Не сейчас
           </button>
-          <button ref={confirm} className={`btn ${danger ? "btn-danger" : "btn-primary"}`} onClick={submit} disabled={busy}>
+          <button
+            className={`btn ${danger ? "btn-danger" : "btn-primary"}`}
+            onClick={submit}
+            disabled={busy}
+            autoFocus={!noteLabel && !danger}
+          >
             {busy ? "Выполняется…" : confirmLabel}
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 

@@ -18,7 +18,14 @@ import ru.exchange.app.task.TaskStatus;
  */
 @Component
 public class FactApplier {
-    public enum Outcome { APPLIED, STALE }
+    public enum Outcome {
+        /** Состояние применено. */
+        APPLIED,
+        /** Состояние не новее уже известного. */
+        STALE,
+        /** Состояние новее итога задания и противоречит ему: не применено, показано оператору. */
+        CONFLICT
+    }
 
     private final TaskRepository tasks;
     private final DeliveryRepository deliveries;
@@ -45,10 +52,15 @@ public class FactApplier {
         if (old.isFinal()) {
             // финальный статус не перезаписывается; но если внешняя система сообщает состояние,
             // которое ему противоречит, расхождение не должно пропасть — его увидит оператор
+            // номер состояния запоминается: то же состояние, пришедшее повторно, расхождением уже не считается
+            tasks.noteSeenSeq(task.id(), s.seq());
             if (expected(s.state()) != old) {
                 problems.open(ProblemKind.FACT_CONFLICT, task.id(), "Задание завершено со статусом «" + old.label()
                         + "», а внешняя система сообщает состояние " + s.state() + " (№ " + s.seq() + ", "
                         + source + "). Статус не изменён.");
+                history.technical(task.id(), History.EXTERNAL, "FACT_CONFLICT", "Состояние № " + s.seq() + " ("
+                        + s.state() + ") противоречит итогу «" + old.label() + "»: не применено, показано оператору.");
+                return Outcome.CONFLICT;
             }
             return Outcome.STALE;
         }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CHANGED_EVENT } from "./api";
 
 export interface Loaded<T> {
   data: T | null;
@@ -17,10 +18,13 @@ export function usePolling<T>(load: () => Promise<T>, deps: unknown[], intervalM
   const [loading, setLoading] = useState(true);
   const loadRef = useRef(load);
   loadRef.current = load;
+  // номер запроса: ответ учитывается, только если после него не было более свежего запроса
   const generation = useRef(0);
+  const inFlight = useRef(0);
 
   const run = useCallback(() => {
     const current = ++generation.current;
+    inFlight.current++;
     loadRef
       .current()
       .then((result) => {
@@ -35,6 +39,7 @@ export function usePolling<T>(load: () => Promise<T>, deps: unknown[], intervalM
         }
       })
       .finally(() => {
+        inFlight.current--;
         if (current === generation.current) {
           setLoading(false);
         }
@@ -44,15 +49,20 @@ export function usePolling<T>(load: () => Promise<T>, deps: unknown[], intervalM
   useEffect(() => {
     setLoading(true);
     setData(null);
+    setError(null);
     run();
     const timer = window.setInterval(() => {
-      if (!document.hidden) {
+      // очередной опрос пропускается, пока не пришёл ответ на предыдущий: медленный ответ не отбрасывается
+      if (!document.hidden && inFlight.current === 0) {
         run();
       }
     }, intervalMs);
+    // после действия пользователя данные обновляются сразу, не дожидаясь опроса
+    window.addEventListener(CHANGED_EVENT, run);
     return () => {
       generation.current++;
       window.clearInterval(timer);
+      window.removeEventListener(CHANGED_EVENT, run);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);

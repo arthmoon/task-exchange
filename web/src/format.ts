@@ -75,6 +75,7 @@ const DISPOSITIONS: Record<string, string> = {
   APPLIED: "применено",
   DUPLICATE: "повтор, не применено",
   STALE: "устарело, не применено",
+  CONFLICT: "противоречит итогу, не применено",
   UNKNOWN_OPERATION: "операция не найдена",
   UNPARSEABLE: "не разобрано",
 };

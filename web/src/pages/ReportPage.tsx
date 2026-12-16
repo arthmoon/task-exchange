@@ -5,14 +5,16 @@ import { usePolling } from "../hooks";
 import type { Report, User } from "../types";
 import { Empty, ErrorBox, Loading } from "../ui";
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+/** Дата в местном времени пользователя: границы периода считаются в его часовом поясе. */
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Отчёт о выполнении: только задания, по которым получен результат работы (D02). */
 export function ReportPage({ user }: { user: User }) {
   const [to, setTo] = useState(() => iso(new Date()));
   const [from, setFrom] = useState(() => iso(new Date(Date.now() - 30 * 86400000)));
   const [error, setError] = useState<string | null>(null);
-  const query = `from=${from}&to=${to}`;
+  const query = `from=${from}&to=${to}&zone=${encodeURIComponent(ZONE)}`;
   const report = usePolling(() => api.get<Report>(`/api/report?${query}`), [query], 10000);
   const own = user.role === "INITIATOR";
 
@@ -33,10 +35,10 @@ export function ReportPage({ user }: { user: User }) {
       </p>
       <div className="filters">
         <label>
-          с <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+          с <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />
         </label>
         <label>
-          по <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+          по <input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} />
         </label>
       </div>
       <ErrorBox message={report.error ?? error} />

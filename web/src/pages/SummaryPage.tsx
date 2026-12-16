@@ -21,7 +21,7 @@ export function SummaryPage() {
               <span className="tile-value">{data.problems.current}</span>
               <span>текущих проблем</span>
             </a>
-            <a className="tile" href="#/problems">
+            <a className="tile" href="#/problems?queue=deferred">
               <span className="tile-value">{data.problems.deferred}</span>
               <span>отложенных проблем</span>
             </a>

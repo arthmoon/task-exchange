@@ -42,7 +42,7 @@ public class InboundRepository {
     public boolean alreadyProcessed(String eventId, long exceptId) {
         return jdbc.sql("""
                         select count(*) from inbound_message
-                        where event_id = ? and id <> ? and disposition in ('APPLIED', 'STALE', 'DUPLICATE')
+                        where event_id = ? and id <> ? and disposition in ('APPLIED', 'STALE', 'DUPLICATE', 'CONFLICT')
                         """)
                 .params(eventId, exceptId).query(Integer.class).single() > 0;
     }

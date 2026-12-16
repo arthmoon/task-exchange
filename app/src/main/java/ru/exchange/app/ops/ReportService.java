@@ -1,7 +1,9 @@
 package ru.exchange.app.ops;
 
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,14 +41,25 @@ public class ReportService {
      * Отчёт включает только задания, по которым получен результат работы (D02).
      * Инициатор получает отчёт по своим заданиям; оператор и наблюдатель — по всем.
      */
-    public Report report(CurrentUser user, LocalDate from, LocalDate to, int limit) {
-        LocalDate last = to == null ? LocalDate.now(ZoneOffset.UTC) : to;
+    public Report report(CurrentUser user, LocalDate from, LocalDate to, String zone, int limit) {
+        // границы дня считаются в часовом поясе пользователя: иначе задание, выполненное ночью,
+        // попадало бы в соседний день
+        ZoneId zoneId = zone(zone);
+        LocalDate last = to == null ? LocalDate.now(zoneId) : to;
         LocalDate first = from == null ? last.minusDays(30) : from;
-        OffsetDateTime start = first.atStartOfDay().atOffset(ZoneOffset.UTC);
-        OffsetDateTime end = last.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC);
+        OffsetDateTime start = first.atStartOfDay(zoneId).toOffsetDateTime();
+        OffsetDateTime end = last.plusDays(1).atStartOfDay(zoneId).toOffsetDateTime();
         Long owner = user.is(Role.INITIATOR) ? user.id() : null;
         var total = reports.total(start, end, owner);
         return new Report(start, end, total.completed(), total.amount(), reports.rows(start, end, owner, limit));
+    }
+
+    private static ZoneId zone(String zone) {
+        try {
+            return zone == null || zone.isBlank() ? ZoneOffset.UTC : ZoneId.of(zone);
+        } catch (DateTimeException e) {
+            return ZoneOffset.UTC;
+        }
     }
 
     /** Сводка состояния обмена — для оператора и наблюдателя. */

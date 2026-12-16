@@ -11,6 +11,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Событие «данные изменены»: после любого действия все открытые выборки обновляются сразу. */
+export const CHANGED_EVENT = "exchange:changed";
+
 let onUnauthorized: () => void = () => {};
 
 export function setUnauthorizedHandler(handler: () => void) {
@@ -56,6 +59,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     const message = (data as { message?: string } | null)?.message;
     throw new ApiError(response.status, message || `Ошибка сервиса (${response.status})`);
   }
+  if (method !== "GET") {
+    window.dispatchEvent(new Event(CHANGED_EVENT));
+  }
   return data as T;
 }
 
@@ -69,6 +75,10 @@ export const api = {
 /** Скачивание файла с передачей токена: обычная ссылка заголовок не отправит. */
 export async function download(path: string, filename: string) {
   const response = await fetch(path, { headers: { Authorization: `Bearer ${getToken() ?? ""}` } });
+  if (response.status === 401) {
+    onUnauthorized();
+    throw new ApiError(401, "Сеанс завершён, войдите снова.");
+  }
   if (!response.ok) {
     throw new ApiError(response.status, "Не удалось выгрузить файл");
   }

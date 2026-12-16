@@ -9,9 +9,9 @@ type Queue = "CURRENT" | "DEFERRED";
 type Pending = { kind: "defer" | "return" | "close"; problem: Problem } | null;
 
 /** Очереди проблем заданий. Откладывание не меняет статус задания (D06). */
-export function Problems({ user }: { user: User }) {
+export function Problems({ user, initialQueue }: { user: User; initialQueue: Queue }) {
   const operator = user.role === "OPERATOR";
-  const [queue, setQueue] = useState<Queue>("CURRENT");
+  const [queue, setQueue] = useState<Queue>(initialQueue);
   const [pending, setPending] = useState<Pending>(null);
   const { data, error, loading, reload } = usePolling(
     () => api.get<ProblemList>(`/api/ops/problems?state=${queue}`),
@@ -22,6 +22,8 @@ export function Problems({ user }: { user: User }) {
     await api.post(path, body);
     reload();
   };
+  // в окне подтверждения названа сама проблема: оператор видит, к чему относится действие
+  const subject = (p: Problem) => `«${p.kindLabel}»${p.taskNumber ? ` по заданию № ${p.taskNumber}` : ""}`;
   // вручную закрываются только проблемы, причина которых не исчезает сама
   const closable = (p: Problem) => !p.closesItself && p.kind !== "TECHNICAL_REJECTION";
 
@@ -119,7 +121,7 @@ export function Problems({ user }: { user: User }) {
 
       {pending?.kind === "defer" && (
         <Dialog
-          title="Отложить проблему?"
+          title={`Отложить проблему ${subject(pending.problem)}?`}
           confirmLabel="Отложить"
           noteLabel="Причина"
           onClose={() => setPending(null)}
@@ -131,7 +133,7 @@ export function Problems({ user }: { user: User }) {
       )}
       {pending?.kind === "return" && (
         <Dialog
-          title="Вернуть проблему в текущие?"
+          title={`Вернуть в текущие проблему ${subject(pending.problem)}?`}
           confirmLabel="Вернуть в очередь"
           onClose={() => setPending(null)}
           onConfirm={() => act(`/api/ops/problems/${pending.problem.id}/return`)}
@@ -139,7 +141,7 @@ export function Problems({ user }: { user: User }) {
       )}
       {pending?.kind === "close" && (
         <Dialog
-          title="Отметить проблему разобранной?"
+          title={`Отметить разобранной проблему ${subject(pending.problem)}?`}
           confirmLabel="Разобрано"
           noteLabel="Что выяснилось"
           onClose={() => setPending(null)}

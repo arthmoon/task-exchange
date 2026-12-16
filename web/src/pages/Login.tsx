@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { User } from "../types";
-import { ErrorBox } from "../ui";
+import { ErrorBox, Notice } from "../ui";
 
 const DEMO = [
   { login: "initiator1", who: "Инициатор", what: "создаёт задания и видит только свои" },
@@ -11,7 +11,7 @@ const DEMO = [
   { login: "ops1", who: "Эксплуатация", what: "только просмотр" },
 ];
 
-export function Login({ onLogin }: { onLogin: (token: string, user: User) => void }) {
+export function Login({ onLogin, notice }: { onLogin: (token: string, user: User) => void; notice: string | null }) {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +37,7 @@ export function Login({ onLogin }: { onLogin: (token: string, user: User) => voi
   return (
     <main className="login">
       <h1>Обмен с внешней системой</h1>
+      {notice && <Notice tone="warn">{notice}</Notice>}
       <form className="card" onSubmit={submit}>
         <label className="field">
           <span>Логин</span>

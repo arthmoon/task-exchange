@@ -79,6 +79,11 @@ public class TaskRepository {
         jdbc.sql("update task set status = ?, updated_at = now() where id = ?").params(status.name(), id).update();
     }
 
+    /** Запоминает номер состояния, которое учтено, но не применено (итог задания не меняется). */
+    public void noteSeenSeq(UUID id, long seq) {
+        jdbc.sql("update task set external_seq = ? where id = ? and external_seq < ?").params(seq, id, seq).update();
+    }
+
     /** Записывает состояние, сообщённое внешней системой. */
     public void applyFact(UUID id, TaskStatus status, long seq, double reconcileAfterSeconds, String category,
                           String code, String message, String cancelNote) {

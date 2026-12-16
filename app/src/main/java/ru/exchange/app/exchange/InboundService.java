@@ -99,9 +99,15 @@ public class InboundService {
                     "Получен повтор сообщения № " + s.seq() + " (" + s.state() + "): не применён.");
             return "DUPLICATE";
         }
-        if (facts.apply(task, s, "входящее сообщение") == FactApplier.Outcome.APPLIED) {
+        FactApplier.Outcome outcome = facts.apply(task, s, "входящее сообщение");
+        if (outcome == FactApplier.Outcome.APPLIED) {
             inbound.finish(id, "APPLIED", taskId, null);
             return "APPLIED";
+        }
+        if (outcome == FactApplier.Outcome.CONFLICT) {
+            inbound.finish(id, "CONFLICT", taskId, "Состояние противоречит итогу задания «" + task.status().label()
+                    + "»: не применено, показано оператору");
+            return "CONFLICT";
         }
         if (s.seq() == task.externalSeq()) {
             // обычный случай: то же состояние уже получено в ответе на запрос

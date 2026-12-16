@@ -65,7 +65,14 @@ public class ChannelRecovery {
         if (probe.isEmpty()) {
             return null;
         }
-        Reply reply = worker.attempt(probe.get().taskId(), probe.get().kind(), "PROBE");
+        Reply reply;
+        try {
+            reply = worker.attempt(probe.get().taskId(), probe.get().kind(), "PROBE");
+        } catch (RuntimeException e) {
+            // сбой при самой пробе не должен оставлять канал в неопределённом состоянии:
+            // сбой остаётся открытым, следующая проба — через обычный интервал
+            return "пробная отправка завершилась внутренней ошибкой — " + e.getMessage();
+        }
         return STILL_BROKEN.contains(reply.kind()) ? "пробная отправка не прошла — " + reply.describe() : null;
     }
 }

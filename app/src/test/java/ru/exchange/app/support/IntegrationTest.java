@@ -70,7 +70,7 @@ public abstract class IntegrationTest {
                 """).update();
         jdbc.sql("""
                 update channel_state set state = 'OPEN', incident_id = null, consecutive_failures = 0,
-                       failing_since = null, next_probe_at = null where id = 1
+                       last_success_at = now(), next_probe_at = null where id = 1
                 """).update();
     }
 

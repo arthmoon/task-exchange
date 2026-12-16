@@ -39,26 +39,28 @@ public class ChannelRepository {
 
     public void resetFailures() {
         jdbc.sql("""
-                        update channel_state set consecutive_failures = 0, failing_since = null
-                        where id = 1 and (consecutive_failures <> 0 or failing_since is not null)
+                        update channel_state set consecutive_failures = 0, last_success_at = now()
+                        where id = 1 and consecutive_failures <> 0
                         """).update();
     }
 
     public Failures incrementFailures() {
         return jdbc.sql("""
-                        update channel_state set consecutive_failures = consecutive_failures + 1,
-                               failing_since = coalesce(failing_since, now() - interval '1 minute')
+                        update channel_state set consecutive_failures = consecutive_failures + 1
                         where id = 1 returning consecutive_failures, state
                         """)
                 .query((rs, n) -> new Failures(rs.getInt(1), "BLOCKED".equals(rs.getString(2)))).single();
     }
 
-    /** Сколько разных заданий получили временную ошибку с тех пор, как отправки перестали проходить. */
+    /**
+     * Сколько разных заданий получили временную ошибку после последней удачной отправки.
+     * Момент успеха обновляется только когда были неудачи: если их не было, считать нечего.
+     */
     public int distinctFailingTasks() {
         return jdbc.sql("""
                         select count(distinct a.task_id) from delivery_attempt a, channel_state s
-                        where s.id = 1 and s.failing_since is not null and a.outcome = 'TEMPORARY'
-                          and a.kind <> 'STATUS' and a.started_at >= s.failing_since
+                        where s.id = 1 and a.outcome = 'TEMPORARY' and a.kind <> 'STATUS'
+                          and a.started_at > s.last_success_at
                         """).query(Integer.class).single();
     }
 
@@ -83,7 +85,7 @@ public class ChannelRepository {
     public void unblock() {
         jdbc.sql("""
                         update channel_state set state = 'OPEN', incident_id = null, consecutive_failures = 0,
-                               failing_since = null, next_probe_at = null, updated_at = now() where id = 1
+                               last_success_at = now(), next_probe_at = null, updated_at = now() where id = 1
                         """).update();
     }
 

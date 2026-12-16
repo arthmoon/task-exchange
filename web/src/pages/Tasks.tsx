@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { dateTime, kindLabel, money, STATUS_FILTERS } from "../format";
 import { navigate, usePolling } from "../hooks";
@@ -20,6 +20,13 @@ export function Tasks({ user }: { user: User }) {
   if (attention) params.set("attention", "true");
   const path = `/api/tasks?${params}`;
   const { data, error, loading } = usePolling(() => api.get<Page<Task>>(path), [path]);
+
+  // строки могли уйти из выборки, пока пользователь был на дальней странице: возвращаемся на последнюю
+  useEffect(() => {
+    if (data && data.items.length === 0 && data.page > 0) {
+      setPage(Math.max(0, Math.ceil(data.total / data.size) - 1));
+    }
+  }, [data]);
 
   return (
     <section>
@@ -88,10 +95,10 @@ export function Tasks({ user }: { user: User }) {
             <thead>
               <tr>
                 <th>№</th>
-                <th>Создано</th>
+                <th className="hide-narrow">Создано</th>
                 {!own && <th>Инициатор</th>}
                 <th>Поручение</th>
-                <th className="num">Сумма</th>
+                <th className="num hide-narrow">Сумма</th>
                 <th>Статус</th>
                 <th>{own ? "Что происходит" : "Обмен"}</th>
               </tr>
@@ -102,13 +109,13 @@ export function Tasks({ user }: { user: User }) {
                   <td>
                     <a href={`#/tasks/${t.id}`}>{t.number}</a>
                   </td>
-                  <td className="nowrap">{dateTime(t.createdAt)}</td>
+                  <td className="nowrap hide-narrow">{dateTime(t.createdAt)}</td>
                   {!own && <td>{t.ownerName}</td>}
                   <td>
                     {kindLabel(t.kind)}
                     <div className="muted small">{t.recipient}</div>
                   </td>
-                  <td className="num nowrap">{money(t.amount)}</td>
+                  <td className="num nowrap hide-narrow">{money(t.amount)}</td>
                   <td>
                     <StatusBadge status={t.displayStatus} label={t.statusLabel} />
                   </td>

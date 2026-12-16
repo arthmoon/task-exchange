@@ -560,25 +560,22 @@ dd {
 
 /* --- окно подтверждения --- */
 
-.overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(20, 24, 30, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  z-index: 10;
-}
-
 .dialog {
-  background: var(--surface);
+  border: none;
   border-radius: var(--radius);
-  padding: 1.25rem 1.5rem;
-  width: 100%;
+  padding: 0;
+  width: calc(100% - 2rem);
   max-width: 480px;
   color: var(--ink);
   font-weight: 400;
+}
+
+.dialog::backdrop {
+  background: rgba(20, 24, 30, 0.45);
+}
+
+.dialog-body {
+  padding: 1.25rem 1.5rem;
 }
 
 .dialog h2 {
@@ -613,7 +610,16 @@ dd {
   font-size: 0.92rem;
 }
 
+.channel-unknown {
+  background: var(--wait-bg);
+  color: var(--wait);
+}
+
 @media (max-width: 720px) {
+  /* на узком экране остаются номер, поручение и статус: статус важнее даты и суммы */
+  .hide-narrow {
+    display: none;
+  }
   .timeline li {
     grid-template-columns: 1fr;
     gap: 0.1rem;
@@ -625,4 +631,11 @@ dd {
   .grid {
     grid-template-columns: 1fr;
   }
+}
+
+fieldset.plain {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
 }

@@ -15,7 +15,7 @@ async def main():
         async def login(user):
             ctx = await br.new_context(viewport={"width":1320,"height":900}); page = await ctx.new_page()
             page.on("pageerror", lambda e: errs.append(str(e)))
-            page.on("console", lambda m: errs.append(m.text) if m.type=="error" and "409" not in m.text and "400" not in m.text else None)
+            page.on("console", lambda m: errs.append(m.text) if m.type=="error" and not any(code in m.text for code in ("400", "401", "409")) else None)
             await page.goto(B); await page.click(f"button:has-text('{user}')"); await page.wait_for_selector("header.top"); return page
         api = await br.new_context(); req = api.request
         async def scenario(n): await req.post(f"{E}/admin/scenarios/{n}")
@@ -32,7 +32,18 @@ async def main():
         check("сумма с запятой принята", await a.locator("tr:has-text('Проверка формы') >> text=1 234,50").count() == 1)
         # --- отмена через окно подтверждения
         await a.click("tr:has-text('Проверка формы') a"); await a.wait_for_selector("text=Принято в работу", timeout=15000)
-        await a.click("button:has-text('Отменить задание')"); await a.click(".dialog button:has-text('Отменить задание')")
+        opener = a.locator("button:has-text('Отменить задание')").first
+        await opener.click(); await a.wait_for_selector("dialog[open]")
+        focused = lambda: a.evaluate("document.activeElement.textContent.trim()")
+        check("у опасного действия в фокусе безопасная кнопка", await focused() == "Не сейчас")
+        await a.wait_for_timeout(4000)  # за это время проходит опрос данных
+        check("опрос данных не переносит фокус на кнопку действия", await focused() == "Не сейчас")
+        for _ in range(6): await a.keyboard.press("Tab")
+        check("фокус не уходит со страницы под окном", await a.evaluate("document.activeElement.closest('dialog') !== null"))
+        await a.keyboard.press("Escape"); await a.wait_for_selector("dialog", state="detached")
+        check("после закрытия фокус возвращается на открывшую кнопку", await focused() == "Отменить задание")
+        check("Escape не выполняет действие", await a.locator("h1 >> text=Принято в работу").count() == 1)
+        await opener.click(); await a.click(".dialog button:has-text('Отменить задание')")
         await a.wait_for_selector("h1 >> text=Отменено", timeout=15000)
         check("отмена до исполнения", True)
         check("после отмены есть «Повторить»", await a.locator("button:has-text('Повторить')").count() == 1)
@@ -52,7 +63,7 @@ async def main():
         await o.click(".dialog button:has-text('Отложить')")
         check("откладывание без причины не проходит", await o.locator(".dialog .notice-error").count() == 1)
         await o.fill(".dialog textarea", "Жду ответа поставщика"); await o.click(".dialog button:has-text('Отложить')")
-        await o.wait_for_selector(".dialog", state="detached")
+        await o.wait_for_selector("dialog", state="detached")
         await o.click("button[role=tab]:has-text('Отложенные')"); await o.wait_for_selector("text=Жду ответа поставщика")
         check("проблема в отложенных с причиной", True)
         await a.reload(); await a.wait_for_selector("h1")
@@ -96,6 +107,14 @@ async def main():
         check("наблюдателю недоступна форма создания", await m.locator("form.card").count() == 0)
         await a.goto(B + "/#/problems"); await a.wait_for_timeout(600)
         check("инициатору недоступен раздел оператора", await a.locator("h1:has-text('Проблемы заданий')").count() == 0)
+        # --- истечение сеанса: объяснение и возврат на ту же страницу
+        s2 = await login("initiator2")
+        await s2.goto(B + "/#/report"); await s2.wait_for_selector(".tile")
+        await s2.evaluate("sessionStorage.setItem('exchange.token', 'expired-token')")
+        await s2.wait_for_selector(".login .notice", timeout=15000)
+        check("при истечении сеанса показано объяснение", "Сеанс завершён" in await s2.locator(".login .notice").inner_text())
+        await s2.click("button:has-text('initiator2')"); await s2.wait_for_selector("h1:has-text('Отчёт о выполнении')")
+        check("после входа пользователь на прежней странице", True)
         # --- отчёт
         await a.goto(B + "/#/report"); await a.wait_for_selector(".tile")
         check("отчёт показывает выполненные", int((await a.locator(".tile-value").first.inner_text()).strip()) >= 2)

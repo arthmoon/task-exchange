@@ -141,6 +141,15 @@ public class DeliveryRepository {
                 .param(taskId).update();
     }
 
+    /** Возвращает задание в очередь отправки с отсрочкой первой попытки. */
+    public void requeueSubmitAfter(UUID taskId, double afterSeconds) {
+        jdbc.sql("""
+                        update delivery set state = 'PENDING', kind = 'SUBMIT', locked_until = null,
+                               next_attempt_at = now() + make_interval(secs => ?) where task_id = ?
+                        """)
+                .params(afterSeconds, taskId).update();
+    }
+
     /** Снимает паузу перед следующей попыткой; возвращает false, если отправлять нечего. */
     public boolean makeDueNow(UUID taskId) {
         return jdbc.sql("update delivery set next_attempt_at = now() where task_id = ? and state = 'PENDING'")

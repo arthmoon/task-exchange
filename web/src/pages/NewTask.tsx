@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { KIND_OPTIONS } from "../format";
 import { navigate } from "../hooks";
 import type { Task } from "../types";
@@ -12,6 +12,8 @@ import { ErrorBox, Notice } from "../ui";
 export function NewTask({ retryOf }: { retryOf: string | null }) {
   const [requestKey] = useState(() => crypto.randomUUID());
   const [origin, setOrigin] = useState<Task | null>(null);
+  // при повторе форма недоступна, пока не загружено исходное задание: иначе ответ затёр бы ввод
+  const [ready, setReady] = useState(retryOf === null);
   const [kind, setKind] = useState("PAYMENT");
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
@@ -29,8 +31,9 @@ export function NewTask({ retryOf }: { retryOf: string | null }) {
         setRecipient(t.recipient);
         setAmount(String(t.amount));
         setComment(t.comment);
+        setReady(true);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => setError(`Не удалось загрузить исходное задание: ${e.message}`));
   }, [retryOf]);
 
   const submit = async (e: FormEvent) => {
@@ -57,8 +60,11 @@ export function NewTask({ retryOf }: { retryOf: string | null }) {
       });
       navigate(`/tasks/${task.id}`);
     } catch (err) {
-      // ключ запроса остаётся прежним: повторное нажатие не создаст второе задание
-      setError(`${(err as Error).message} Можно нажать «Отправить» ещё раз — второе задание не создастся.`);
+      const status = err instanceof ApiError ? err.status : 0;
+      // при сбое связи или сервиса задание могло быть создано; ключ запроса прежний, поэтому
+      // повторное нажатие безопасно. При ошибке в данных подсказка была бы неверной.
+      const retryable = status === 0 || status >= 500;
+      setError((err as Error).message + (retryable ? " Можно нажать «Отправить» ещё раз — второе задание не создастся." : ""));
       setBusy(false);
     }
   };
@@ -72,7 +78,8 @@ export function NewTask({ retryOf }: { retryOf: string | null }) {
           останется в истории. При необходимости исправьте данные.
         </Notice>
       )}
-      <form className="card" onSubmit={submit}>
+      <form className="card" onSubmit={submit} aria-busy={!ready}>
+        <fieldset disabled={!ready} className="plain">
         <label className="field">
           <span>Вид поручения</span>
           <select value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -95,9 +102,10 @@ export function NewTask({ retryOf }: { retryOf: string | null }) {
           <span>Комментарий (необязательно)</span>
           <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} maxLength={1000} />
         </label>
+        </fieldset>
         <ErrorBox message={error} />
         <div className="actions">
-          <button className="btn btn-primary" disabled={busy}>
+          <button className="btn btn-primary" disabled={busy || !ready}>
             {busy ? "Отправляется…" : "Отправить"}
           </button>
           <button type="button" className="btn" onClick={() => history.back()} disabled={busy}>

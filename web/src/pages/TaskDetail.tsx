@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { attemptKind, dateTime, dispositionLabel, kindLabel, money, outcomeLabel, time, triggerLabel } from "../format";
 import { navigate, usePolling } from "../hooks";
@@ -25,25 +25,30 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
     [id, staff],
   );
   const [action, setAction] = useState<Action>(null);
-  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [comparison, setComparison] = useState<{ result: Comparison; at: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const refresh = () => {
-    task.reload();
-    events.reload();
-    log.reload();
-  };
+  // результат сверки относится к состоянию на момент сверки: после изменения задания он убирается
+  const stateKey = `${task.data?.status}/${task.data?.exchange?.externalSeq}`;
+  const comparedFor = comparison ? `${comparison.result.statusLabel}` : null;
+  useEffect(() => {
+    if (comparison && task.data && task.data.statusLabel !== comparedFor) {
+      setComparison(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stateKey]);
+
+  // после действия все выборки на странице обновляются сами
   const run = async (path: string, body?: unknown) => {
     await api.post(path, body);
-    refresh();
   };
   const reconcile = async () => {
     setBusy(true);
     setError(null);
     try {
-      setComparison(await api.post<Comparison>(`/api/ops/tasks/${id}/reconcile`));
-      refresh();
+      const result = await api.post<Comparison>(`/api/ops/tasks/${id}/reconcile`);
+      setComparison({ result, at: new Date().toISOString() });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -52,10 +57,20 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
   };
 
   if (task.loading && !task.data) return <Loading />;
-  if (!task.data) return <ErrorBox message={task.error ?? "Задание не найдено"} />;
+  if (!task.data) {
+    return (
+      <section>
+        <p>
+          <a href={staff ? "#/all" : "#/tasks"}>← К списку заданий</a>
+        </p>
+        <ErrorBox message={task.error ?? "Задание не найдено"} />
+      </section>
+    );
+  }
   const t = task.data;
   const underReview = t.status === "OPERATOR_REVIEW";
-  const waitingToSend = t.exchange?.deliveryState === "PENDING";
+  // немедленная попытка имеет смысл только для ожидающей отправки самого задания
+  const waitingToSend = t.exchange?.deliveryState === "PENDING" && t.exchange.deliveryKind === "SUBMIT";
 
   return (
     <section>
@@ -201,8 +216,9 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
               </div>
             )}
             {comparison && (
-              <Notice tone={VERDICTS[comparison.verdict].tone}>
-                <b>{VERDICTS[comparison.verdict].title}.</b> {comparison.message}.
+              <Notice tone={VERDICTS[comparison.result.verdict].tone}>
+                <b>{VERDICTS[comparison.result.verdict].title}.</b> {comparison.result.message}.{" "}
+                <span className="muted small">Сверено в {time(comparison.at)}.</span>
               </Notice>
             )}
           </div>
@@ -211,6 +227,7 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
 
       <div className="card">
         <h2>История</h2>
+        <ErrorBox message={events.error ? `Историю обновить не удалось: ${events.error}` : null} />
         {events.data ? (
           <ol className="timeline">
             {events.data.map((e, i) => (
@@ -222,11 +239,12 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
             ))}
           </ol>
         ) : (
-          <Loading />
+          !events.error && <Loading />
         )}
         {staff && <p className="muted small">Серым отмечены технические записи: инициатор их не видит.</p>}
       </div>
 
+      {staff && log.error && <ErrorBox message={`Журнал обмена загрузить не удалось: ${log.error}`} />}
       {staff && log.data && (
         <div className="grid">
           <div className="card">

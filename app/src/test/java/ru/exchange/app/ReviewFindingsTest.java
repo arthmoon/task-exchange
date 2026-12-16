@@ -13,6 +13,8 @@ import ru.exchange.app.support.IntegrationTest;
 
 /** Проверки по находкам независимого ревью: каждая сначала воспроизводила ошибку, затем ошибка исправлена. */
 class ReviewFindingsTest extends IntegrationTest {
+    @org.springframework.beans.factory.annotation.Autowired
+    ru.exchange.app.exchange.ChannelRecovery recovery;
 
     private long openProblems(UUID task) {
         return count("select count(*) from problem where task_id = ? and state <> 'CLOSED'", task);
@@ -216,5 +218,114 @@ class ReviewFindingsTest extends IntegrationTest {
 
         assertThat(status(task)).isEqualTo("CANCELLED");
         assertThat(openProblems(task)).isZero();
+    }
+
+    // --- второе ревью ---
+
+    @Test
+    void singleFailureRightAfterIncidentDoesNotReopenIt() {
+        String anna = login("initiator1");
+        for (int i = 0; i < 3; i++) {
+            createTask(anna, "Получатель " + i);
+        }
+        external.submitAlways(op -> Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
+        deliver();
+        assertThat(count("select count(*) from channel_incident where closed_at is null")).isEqualTo(1);
+        // канал восстановился, накопившееся ушло
+        external.submitAlways(op -> FakeExternalSystem.ok(op, 1, "RECEIVED"));
+        recovery.probeIfDue();
+        deliver();
+        assertThat(count("select count(*) from task where status = 'ACCEPTED'")).isEqualTo(3);
+
+        // сразу после этого одно новое задание получает одну временную ошибку
+        UUID single = createTask(anna, "Одиночная ошибка");
+        external.onSubmit(op -> Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
+        deliver();
+
+        // прежние неудачи остались до восстановления и в счёт не идут
+        assertThat(count("select count(*) from channel_incident")).isEqualTo(1);
+        assertThat(count("select count(*) from channel_incident where closed_at is null")).isZero();
+        deliver();
+        assertThat(status(single)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void failuresSeparatedBySuccessesAreNotInARow() {
+        String anna = login("initiator1");
+        for (int i = 0; i < 4; i++) {
+            // у каждого задания: одна временная ошибка, затем успех
+            UUID task = createTask(anna, "Получатель " + i);
+            external.onSubmit(op -> Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
+            deliver();
+            deliver();
+            assertThat(status(task)).isEqualTo("ACCEPTED");
+        }
+
+        assertThat(count("select count(*) from channel_incident")).isZero();
+    }
+
+    @Test
+    void conflictingFactIsLabelledAsConflictAndReportedOnce() {
+        String operator = login("operator1");
+        UUID task = technicallyRejected(login("initiator1"));
+        post("/api/ops/tasks/" + task + "/hand-over", operator, Map.of("note", "неверные данные"));
+
+        assertThat(message(operationId(task), 2, "COMPLETED")).isEqualTo("CONFLICT");
+        long problem = jdbc.sql("select id from problem where task_id = ? and kind = 'FACT_CONFLICT'")
+                .param(task).query(Long.class).single();
+        // сообщение новее итога, а не «запоздавшее»
+        assertThat(jdbc.sql("select note from inbound_message where task_id = ? order by id desc limit 1")
+                .param(task).query(String.class).single()).contains("противоречит");
+        assertThat(count("select count(*) from task_event where task_id = ? and type = 'MESSAGE_STALE'", task))
+                .isZero();
+
+        // оператор разобрался; то же состояние, пришедшее ещё раз, не открывает проблему заново
+        post("/api/ops/problems/" + problem + "/close", operator, Map.of("note", "выяснили"));
+        message(operationId(task), 2, "COMPLETED");
+        external.onStatus(op -> FakeExternalSystem.ok(op, 2, "COMPLETED"));
+        post("/api/ops/tasks/" + task + "/reconcile", operator, null);
+
+        assertThat(count("select count(*) from problem where task_id = ? and kind = 'FACT_CONFLICT'", task))
+                .isEqualTo(1);
+        assertThat(status(task)).isEqualTo("REJECTED");
+    }
+
+    @Test
+    void failureInsideProbeDeliveryKeepsIncidentAndPostponesNextProbe() {
+        String anna = login("initiator1");
+        for (int i = 0; i < 3; i++) {
+            createTask(anna, "Получатель " + i);
+        }
+        external.submitAlways(op -> Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
+        deliver();
+        // пробное обращение проходит, а пробная отправка падает из-за сбоя базы при записи исхода
+        jdbc.sql("""
+                create function fail_attempt() returns trigger language plpgsql as
+                $$ begin raise exception 'сбой базы'; end $$
+                """).update();
+        jdbc.sql("create trigger fail_attempt before update on delivery_attempt for each row "
+                + "execute function fail_attempt()").update();
+        try {
+            recovery.probeIfDue();
+        } finally {
+            jdbc.sql("drop trigger fail_attempt on delivery_attempt").update();
+            jdbc.sql("drop function fail_attempt()").update();
+        }
+
+        assertThat(count("select count(*) from channel_incident where closed_at is null")).isEqualTo(1);
+        assertThat(jdbc.sql("select last_error from channel_incident where closed_at is null")
+                .query(String.class).single()).contains("пробная отправка");
+    }
+
+    @Test
+    void escalationRefusedForWrongStatusDoesNotBlockTheChannel() {
+        String operator = login("operator1");
+        UUID task = createTask(login("initiator1"), "ООО Ромашка");
+        deliver();
+
+        assertThat(post("/api/ops/tasks/" + task + "/escalate", operator, Map.of("note", "x")).status())
+                .isEqualTo(409);
+
+        assertThat(count("select count(*) from channel_incident")).isZero();
     }
 }

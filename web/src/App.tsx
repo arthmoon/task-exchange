@@ -29,6 +29,7 @@ const NAV: Record<Role, { path: string; label: string }[]> = {
     { path: "/channel", label: "Сбои канала" },
     { path: "/all", label: "Все задания" },
     { path: "/summary", label: "Сводка" },
+    { path: "/report", label: "Отчёт" },
   ],
   OBSERVER: [
     { path: "/summary", label: "Сводка" },
@@ -42,20 +43,23 @@ const NAV: Record<Role, { path: string; label: string }[]> = {
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(() => getToken() !== null);
+  const [notice, setNotice] = useState<string | null>(null);
   const route = useRoute();
 
-  const logout = useCallback(() => {
+  const logout = useCallback((reason: string | null = null) => {
     setToken(null);
     setUser(null);
+    setNotice(reason);
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(logout);
+    setUnauthorizedHandler(() => logout("Сеанс завершён. Войдите снова — вы вернётесь на ту же страницу."));
     if (getToken()) {
       api
         .get<User>("/api/auth/me")
         .then(setUser)
-        .catch(() => setToken(null))
+        // при 401 токен уже сброшен общим обработчиком; при сбое связи он сохраняется
+        .catch((e: Error) => setNotice(e.message))
         .finally(() => setChecking(false));
     }
   }, [logout]);
@@ -64,10 +68,15 @@ export function App() {
   if (!user) {
     return (
       <Login
+        notice={notice}
         onLogin={(token, u) => {
           setToken(token);
+          setNotice(null);
           setUser(u);
-          navigate(NAV[u.role][0].path);
+          // адрес сохраняется: после повторного входа пользователь остаётся на своей странице
+          if (route === "/") {
+            navigate(NAV[u.role][0].path);
+          }
         }}
       />
     );
@@ -88,10 +97,10 @@ export function App() {
     page = <Tasks user={user} />;
   } else if (path === "/all" && staff) {
     page = <Tasks user={user} />;
-  } else if (path === "/report" && user.role !== "OPERATOR") {
+  } else if (path === "/report") {
     page = <ReportPage user={user} />;
   } else if (path === "/problems" && staff) {
-    page = <Problems user={user} />;
+    page = <Problems user={user} initialQueue={search === "queue=deferred" ? "DEFERRED" : "CURRENT"} />;
   } else if (path === "/channel" && staff) {
     page = <ChannelPage user={user} />;
   } else if (path === "/summary" && staff) {
@@ -120,6 +129,7 @@ export function App() {
             onClick={() => {
               void api.post("/api/auth/logout").catch(() => undefined);
               logout();
+              navigate("/");
             }}
           >
             Выйти

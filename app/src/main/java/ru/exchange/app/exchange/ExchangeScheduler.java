@@ -29,12 +29,17 @@ public class ExchangeScheduler {
         if (!props.delivery().enabled()) {
             return;
         }
+        // шаги независимы: сбой одного не должен отменять остальные
+        step("проба канала", recovery::probeIfDue);
+        step("возврат отложенных проблем", channel::returnDeferredIfDue);
+        step("проход доставки", worker::runOnce);
+    }
+
+    private static void step(String name, Runnable action) {
         try {
-            recovery.probeIfDue();
-            channel.returnDeferredIfDue();
-            worker.runOnce();
+            action.run();
         } catch (Exception e) {
-            log.error("Ошибка цикла обмена", e);
+            log.error("Ошибка шага «{}»", name, e);
         }
     }
 }

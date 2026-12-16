@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { dateTime } from "../format";
 import { usePolling } from "../hooks";
@@ -7,8 +7,23 @@ import { Dialog, Empty, ErrorBox, Loading, Notice } from "../ui";
 
 /** Постоянная строка состояния канала: видна оператору и наблюдателю на любой странице. */
 export function ChannelBar({ user }: { user: User }) {
-  const { data, reload } = usePolling(() => api.get<Channel>("/api/ops/channel"), []);
+  const { data, error } = usePolling(() => api.get<Channel>("/api/ops/channel"), []);
   const [confirm, setConfirm] = useState(false);
+  const blocked = data?.state === "BLOCKED";
+  // канал мог восстановиться сам, пока окно было открыто: при следующем сбое оно не должно всплыть без нажатия
+  useEffect(() => {
+    if (!blocked) {
+      setConfirm(false);
+    }
+  }, [blocked]);
+
+  if (error) {
+    return (
+      <div className="channel channel-unknown" role="status">
+        <span>● Состояние канала неизвестно: {error}</span>
+      </div>
+    );
+  }
   if (!data) return null;
   if (data.state === "OPEN") {
     return (
@@ -34,20 +49,20 @@ export function ChannelBar({ user }: { user: User }) {
           </button>
         )}
       </span>
-      {confirm && <ResumeDialog onClose={() => setConfirm(false)} onDone={reload} />}
+      {confirm && <ResumeDialog onClose={() => setConfirm(false)} />}
     </div>
   );
 }
 
-function ResumeDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function ResumeDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="Возобновить обмен?"
       confirmLabel="Возобновить"
       onClose={onClose}
       onConfirm={async () => {
+        // строка канала, эта страница и журнал обновятся сами: после действия обновляются все выборки
         await api.post("/api/ops/channel/resume");
-        onDone();
       }}
     >
       Сначала будет сделано пробное обращение и отправлено одно задание. Если они пройдут, сбой закроется и очередь
@@ -198,7 +213,7 @@ export function ChannelPage({ user }: { user: User }) {
           </tbody>
         </table>
       )}
-      {confirm && <ResumeDialog onClose={() => setConfirm(false)} onDone={() => (channel.reload(), journal.reload())} />}
+      {confirm && active && <ResumeDialog onClose={() => setConfirm(false)} />}
     </section>
   );
 }

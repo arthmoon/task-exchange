@@ -108,7 +108,7 @@ class ConcurrencyAndRecoveryTest extends IntegrationTest {
         assertThat(count("select count(*) from inbound_message where task_id = ? and disposition = 'APPLIED'", task))
                 .isEqualTo(1);
         assertThat(count("select count(*) from task_event where task_id = ? and type like 'FACT\\_%' "
-                + "and type not in ('FACT_SOURCE', 'FACT_RECEIVED')", task)).isEqualTo(1);
+                + "and type not in ('FACT_SOURCE', 'FACT_RECEIVED', 'FACT_CONFLICT')", task)).isEqualTo(1);
         assertThat(status(task)).isIn("COMPLETED", "NOT_EXECUTED", "CANCELLED");
     }
 

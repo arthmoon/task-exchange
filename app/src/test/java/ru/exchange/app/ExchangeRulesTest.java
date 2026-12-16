@@ -152,8 +152,8 @@ class ExchangeRulesTest extends IntegrationTest {
         deliver();
         message(operationId(task), 2, "COMPLETED");
 
-        assertThat(message(operationId(task), 3, "FAILED")).isEqualTo("STALE");
-        assertThat(message(operationId(task), 4, "CANCELLED")).isEqualTo("STALE");
+        assertThat(message(operationId(task), 3, "FAILED")).isEqualTo("CONFLICT");
+        assertThat(message(operationId(task), 4, "CANCELLED")).isEqualTo("CONFLICT");
 
         assertThat(status(task)).isEqualTo("COMPLETED");
         // противоречащие сведения не применяются, но и не теряются: оператор видит расхождение

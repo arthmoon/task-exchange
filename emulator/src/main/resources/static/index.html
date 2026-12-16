@@ -157,7 +157,9 @@ async function saveFaults() {
   document.querySelectorAll("[data-flag]").forEach((el) => { faults[el.dataset.flag] = el.checked; });
   document.querySelectorAll("[data-num]").forEach((el) => { faults[el.dataset.num] = Number(el.value) || 0; });
   document.querySelectorAll("[data-select]").forEach((el) => { faults[el.dataset.select] = el.value; });
-  faults = await call("PUT", "/admin/faults", faults); editing = false; renderFaults();
+  try { faults = await call("PUT", "/admin/faults", faults); $("error").textContent = ""; }
+  catch (e) { $("error").textContent = "Настройки не сохранены: " + e.message; }
+  editing = false; renderFaults();
 }
 function renderStats(s) {
   const twice = s.executedMoreThanOnce;
@@ -196,12 +198,19 @@ async function refresh() {
 $("scenarios").innerHTML = SCENARIOS.map(([name, label]) => `<button data-scenario="${name}">${label}</button>`).join("");
 document.addEventListener("click", async (e) => {
   const scenario = e.target.dataset?.scenario;
-  if (scenario) { faults = await call("POST", "/admin/scenarios/" + scenario); editing = false; renderFaults(); return; }
+  if (scenario) {
+    try { faults = await call("POST", "/admin/scenarios/" + scenario); $("error").textContent = ""; }
+    catch (err) { $("error").textContent = "Ситуация не включена: " + err.message; }
+    editing = false; renderFaults(); return;
+  }
   const row = e.target.closest("tr[data-op]");
   if (row) { opened = opened === row.dataset.op ? null : row.dataset.op; refresh(); }
 });
 document.addEventListener("change", (e) => { if (e.target.matches("[data-flag],[data-num],[data-select]")) saveFaults(); });
+// пока курсор в числовом поле, обновление с сервера его не перезаписывает; после ухода из поля форма
+// снова показывает то, что действует на сервере
 document.addEventListener("focusin", (e) => { if (e.target.matches("[data-num]")) editing = true; });
+document.addEventListener("focusout", (e) => { if (e.target.matches("[data-num]")) { editing = false; renderFaults(); } });
 refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 2000);
 </script>
 </body>

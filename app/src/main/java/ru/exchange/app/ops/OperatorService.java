@@ -111,27 +111,23 @@ public class OperatorService {
     }
 
     /**
-     * Оператор считает, что отказ вызван не заданием, а каналом. Сначала открывается сбой канала
-     * (отправка приостанавливается), затем задание возвращается в очередь — в таком порядке оно
-     * не успеет уйти и снова получить отказ.
+     * Оператор считает, что отказ вызван не заданием, а каналом. Сначала под блокировкой задание
+     * возвращается в очередь с небольшой отсрочкой, затем открывается сбой канала: за это время задание
+     * уйти не успеет, а если действие отклонено (задание уже не разбирается), канал не затрагивается.
      */
     public void escalateToChannel(CurrentUser user, UUID taskId, String note) {
-        Task task = tasks.find(taskId).orElseThrow(() -> ApiException.notFound("Задание не найдено"));
-        if (task.status() != TaskStatus.OPERATOR_REVIEW) {
-            throw ApiException.conflict("Действие доступно только для задания, которое разбирается оператором");
-        }
-        String last = deliveries.lastError(taskId);
-        channel.open(ChannelService.IncidentKind.CONTRACT, null,
-                "Открыт оператором" + (note == null || note.isBlank() ? "" : ": " + note.trim())
-                        + (last.isBlank() ? "" : ". Исходная ошибка — " + last), taskId, user.login());
-        tx.executeWithoutResult(s -> {
+        String error = tx.execute(s -> {
             lockUnderReview(taskId, "Действие доступно только для задания, которое разбирается оператором");
+            String last = deliveries.lastError(taskId);
             tasks.setStatus(taskId, TaskStatus.SENDING);
-            deliveries.requeueSubmit(taskId);
+            deliveries.requeueSubmitAfter(taskId, 10);
             problems.closeResolved(taskId, "Оператор определил, что причина — сбой канала",
                     ProblemKind.TECHNICAL_REJECTION);
             history.add(taskId, user.login(), "ESCALATED", "Оператор определил, что причина — сбой канала. "
                     + "Задание будет отправлено после восстановления.");
+            return "Открыт оператором" + (note == null || note.isBlank() ? "" : ": " + note.trim())
+                    + (last.isBlank() ? "" : ". Исходная ошибка — " + last);
         });
+        channel.open(ChannelService.IncidentKind.CONTRACT, null, error, taskId, user.login());
     }
 }
