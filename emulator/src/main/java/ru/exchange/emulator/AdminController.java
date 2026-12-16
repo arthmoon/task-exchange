@@ -57,6 +57,7 @@ public class AdminController {
         switch (name) {
             case "normal" -> { }
             case "outage" -> f.unavailable = true;
+            case "timeout" -> f.hangSeconds = 8;
             case "lost-response" -> {
                 // ответ потерян, а сообщения о состоянии задерживаются: отправитель узнаёт исход
                 // только повторной доставкой

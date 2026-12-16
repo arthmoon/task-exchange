@@ -12,7 +12,7 @@ exchange:
     stalled-after-attempts: 3
     lease: 30s
   channel:
-    unavailable-after-failures: 5
+    unavailable-after-failures: 3
     probe-interval: 0s
     return-deferred-after: 0s
   reconcile:

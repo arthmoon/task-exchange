@@ -110,6 +110,15 @@ public class OperationController {
 
     /** Проверка доступа и сбои, при которых запрос вообще не обрабатывается. */
     private ResponseEntity<String> gate(String key, Faults f, String id, String attempt, String action) {
+        if (f.hangSeconds > 0) {
+            // отправитель не дождётся ответа: для него это истёкшее время ожидания
+            try {
+                Thread.sleep(f.hangSeconds * 1000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return log(id, attempt, action, 503, "FAULT_HANG", ResponseEntity.status(503).body(""));
+        }
         if (f.unavailable) {
             return log(id, attempt, action, 503, "FAULT_UNAVAILABLE", ResponseEntity.status(503).body(""));
         }

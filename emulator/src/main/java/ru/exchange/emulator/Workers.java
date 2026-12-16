@@ -62,10 +62,7 @@ public class Workers {
         if (due.isEmpty()) {
             return;
         }
-        Faults f = faults.get();
-        if (f.garbageMessage) {
-            f.garbageMessage = false;
-            faults.put(f);
+        if (faults.takeGarbageMessage()) {
             post("%%% сообщение повреждено при передаче %%%");
         }
         for (var e : due) {

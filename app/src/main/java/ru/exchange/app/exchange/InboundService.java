@@ -42,7 +42,8 @@ public class InboundService {
 
     /** Принимает сообщение: сохраняет и сразу пробует обработать. Возвращает итог обработки. */
     public String receive(String raw) {
-        long id = inbound.store(raw == null ? "" : raw);
+        // нулевой байт PostgreSQL в текст не принимает; заменяем его, чтобы сообщение всё равно сохранилось
+        long id = inbound.store(raw == null ? "" : raw.replace('\u0000', '\uFFFD'));
         try {
             return tx.execute(s -> process(id));
         } catch (Exception e) {

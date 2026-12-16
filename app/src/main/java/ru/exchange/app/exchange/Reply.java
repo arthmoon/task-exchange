@@ -33,6 +33,8 @@ public record Reply(Kind kind, int httpStatus, Snapshot snapshot, String errorCo
 
     public String describe() {
         String s = httpStatus > 0 ? "HTTP " + httpStatus : "нет ответа";
-        return message == null || message.isBlank() ? s : s + ": " + message;
+        // нулевой байт PostgreSQL в текст не принимает
+        String m = message == null ? "" : message.replace("\u0000", "");
+        return m.isBlank() ? s : s + ": " + m;
     }
 }

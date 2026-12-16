@@ -15,7 +15,7 @@ import ru.exchange.app.auth.CurrentUser;
 import ru.exchange.app.auth.Role;
 import ru.exchange.app.common.ApiException;
 import ru.exchange.app.exchange.ChannelService;
-import ru.exchange.app.exchange.ExternalSystem;
+import ru.exchange.app.exchange.ChannelRecovery;
 import ru.exchange.app.exchange.ReconcileService;
 
 /**
@@ -29,15 +29,15 @@ public class OperatorController {
     private final OperatorService operator;
     private final ChannelService channel;
     private final ReconcileService reconcile;
-    private final ExternalSystem external;
+    private final ChannelRecovery recovery;
 
     public OperatorController(ProblemService problems, OperatorService operator, ChannelService channel,
-                              ReconcileService reconcile, ExternalSystem external) {
+                              ReconcileService reconcile, ChannelRecovery recovery) {
         this.problems = problems;
         this.operator = operator;
         this.channel = channel;
         this.reconcile = reconcile;
-        this.external = external;
+        this.recovery = recovery;
     }
 
     public record Note(String note) {
@@ -108,8 +108,7 @@ public class OperatorController {
     public Map<String, Object> escalate(@AuthenticationPrincipal CurrentUser user, @PathVariable UUID id,
                                         @RequestBody(required = false) Note body) {
         user.require(Role.OPERATOR);
-        String error = operator.returnToQueueForChannel(user, id, body == null ? null : body.note());
-        channel.open(ChannelService.IncidentKind.CONTRACT, null, error, id, user.login());
+        operator.escalateToChannel(user, id, body == null ? null : body.note());
         return ok();
     }
 
@@ -142,7 +141,7 @@ public class OperatorController {
     @PostMapping("/channel/resume")
     public Map<String, Object> resume(@AuthenticationPrincipal CurrentUser user) {
         user.require(Role.OPERATOR);
-        channel.resume(external, user.login());
+        recovery.resume(user.login());
         return ok();
     }
 

@@ -8,16 +8,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 /** Доступ к таблице заданий. Вся работа с SQL по заданиям сосредоточена здесь. */
 @Repository
 public class TaskRepository {
-    private static final Pattern LINK = Pattern.compile(
-            "\"id\"\\s*:\\s*\"([0-9a-f-]+)\",\\s*\"number\"\\s*:\\s*(\\d+),\\s*\"status\"\\s*:\\s*\"([A-Z_]+)\"");
-
     private final JdbcClient jdbc;
 
     public TaskRepository(JdbcClient jdbc) {
@@ -26,6 +22,11 @@ public class TaskRepository {
 
     public Task get(UUID id) {
         return jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ?").param(id).query(Task::map).single();
+    }
+
+    public Optional<Task> find(UUID id) {
+        return jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ?").param(id).query(Task::map)
+                .optional();
     }
 
     public Optional<Task> findOwned(UUID id, long ownerId) {
@@ -39,8 +40,13 @@ public class TaskRepository {
      * другими транзакциями не ждёт эту блокировку.
      */
     public Task lock(UUID id) {
+        return tryLock(id).orElseThrow();
+    }
+
+    /** То же, но для идентификатора, пришедшего извне: задания может не быть. */
+    public Optional<Task> tryLock(UUID id) {
         return jdbc.sql("select " + Task.COLUMNS + " from task t where t.id = ? for no key update")
-                .param(id).query(Task::map).single();
+                .param(id).query(Task::map).optional();
     }
 
     public Optional<UUID> idByOperation(UUID operationId) {
@@ -170,8 +176,7 @@ public class TaskRepository {
                           d.kind as d_kind, d.state as d_state, d.attempts as d_attempts,
                           d.next_attempt_at as d_next, d.last_error as d_error,
                           o.number as o_number, o.status as o_status,
-                          (select json_agg(json_build_object('id', r.id, 'number', r.number, 'status', r.status)
-                                           order by r.number)
+                          (select string_agg(r.id || ':' || r.number || ':' || r.status, ',' order by r.number)
                            from task r where r.retry_of = t.id) as retried
                         from task t
                         join app_user u on u.id = t.owner_id
@@ -231,13 +236,14 @@ public class TaskRepository {
         return where.toString();
     }
 
-    private static List<Link> links(String json) {
+    /** Разбирает список связанных заданий вида «идентификатор:номер:статус», собранный запросом. */
+    private static List<Link> links(String packed) {
         List<Link> links = new ArrayList<>();
-        if (json != null) {
-            var m = LINK.matcher(json);
-            while (m.find()) {
-                links.add(new Link(UUID.fromString(m.group(1)), Long.parseLong(m.group(2)),
-                        TaskStatus.valueOf(m.group(3))));
+        if (packed != null && !packed.isEmpty()) {
+            for (String item : packed.split(",")) {
+                String[] parts = item.split(":");
+                links.add(new Link(UUID.fromString(parts[0]), Long.parseLong(parts[1]),
+                        TaskStatus.valueOf(parts[2])));
             }
         }
         return links;

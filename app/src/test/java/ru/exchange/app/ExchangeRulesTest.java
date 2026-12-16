@@ -157,6 +157,9 @@ class ExchangeRulesTest extends IntegrationTest {
         assertThat(message(operationId(task), 4, "CANCELLED")).isEqualTo("STALE");
 
         assertThat(status(task)).isEqualTo("COMPLETED");
+        // противоречащие сведения не применяются, но и не теряются: оператор видит расхождение
+        assertThat(count("select count(*) from problem where task_id = ? and kind = 'FACT_CONFLICT'", task))
+                .isEqualTo(1);
     }
 
     // --- D05: временные ошибки повторяются без ограничения; отказы — нет ---
@@ -166,10 +169,8 @@ class ExchangeRulesTest extends IntegrationTest {
         String anna = login("initiator1");
         UUID task = createTask(anna, "ООО Ромашка");
         external.submitAlways(op -> Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
-        // порог сбоя канала в этом тесте не должен сработать: счётчик сбрасываем
         for (int i = 0; i < 12; i++) {
             deliver();
-            jdbc.sql("update channel_state set consecutive_failures = 0 where id = 1").update();
         }
 
         assertThat(external.count("SUBMIT")).isEqualTo(12);

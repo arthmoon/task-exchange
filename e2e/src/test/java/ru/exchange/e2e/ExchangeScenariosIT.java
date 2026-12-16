@@ -148,6 +148,23 @@ class ExchangeScenariosIT {
     }
 
     @Test
+    void timeoutIsRetriedAndDoesNotCauseSecondExecution() {
+        // эмулятор отвечает позже, чем отправитель готов ждать
+        scenario("timeout");
+        UUID task = createTask(INITIATOR, "ООО Нет ответа");
+        Awaitility.await().atMost(Duration.ofSeconds(40))
+                .until(() -> "DELAYED".equals(task(task).path("displayStatus").asString()));
+
+        scenario("normal");
+
+        awaitStatus(task, "COMPLETED");
+        assertThat(executions(task)).isEqualTo(1);
+        // зависшее обращение эмулятор записывает в журнал, только когда оно завершится
+        Awaitility.await().atMost(Duration.ofSeconds(20)).until(() -> submits(task).size() >= 2);
+        assertThat(submits(task).get(0).path("outcome").asString()).isEqualTo("FAULT_HANG");
+    }
+
+    @Test
     void accessFailureNeedsOperatorToResume() {
         scenario("access-denied");
         UUID task = createTask(INITIATOR, "ООО Нет доступа");

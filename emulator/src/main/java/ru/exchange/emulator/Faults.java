@@ -7,6 +7,8 @@ package ru.exchange.emulator;
 public class Faults {
     /** Недоступность: 503 без обработки запроса. */
     public boolean unavailable;
+    /** Зависание: запрос не обрабатывается, ответ приходит через столько секунд (дольше ожидания отправителя). */
+    public int hangSeconds;
     /** Отказ в доступе: 403 без обработки запроса. */
     public boolean accessDenied;
     /** Несовпадение контракта: 404 без обработки запроса. */
@@ -36,7 +38,7 @@ public class Faults {
     public long executionDelayMs = -1;
 
     public boolean anyRequestFault() {
-        return unavailable || accessDenied || contractBroken || loseResponse || garbageResponse || rejectContent
+        return unavailable || hangSeconds > 0 || accessDenied || contractBroken || loseResponse || garbageResponse || rejectContent
                 || rejectTechnical;
     }
 }

@@ -1,5 +1,6 @@
 package ru.exchange.app.exchange;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -8,7 +9,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.exchange.app.common.ApiException;
 import ru.exchange.app.config.AppProperties;
 import ru.exchange.app.exchange.ChannelRepository.Incident;
 import ru.exchange.app.ops.ProblemService;
@@ -17,6 +17,7 @@ import ru.exchange.app.task.History;
 /**
  * Состояние канала обмена. Сбой канала — общая проблема, не зависящая от содержания задания:
  * заводится одна запись, отправка приостанавливается, задания ждут (D05).
+ * Восстановление канала (пробные обращения, возобновление оператором) — в {@link ChannelRecovery}.
  */
 @Service
 public class ChannelService {
@@ -53,6 +54,7 @@ public class ChannelService {
         this.props = props;
     }
 
+    /** Единственный признак приостановки отправки — состояние канала; по нему же строится экран оператора. */
     public boolean isBlocked() {
         return channel.isBlocked();
     }
@@ -62,11 +64,16 @@ public class ChannelService {
         channel.resetFailures();
     }
 
-    /** Временная неудача. Если их набралось подряд больше порога — открывается сбой «недоступность». */
+    /**
+     * Временная неудача отправки. Сбой «недоступность» открывается, только когда подряд не прошли
+     * отправки нескольких разных заданий: повторы одного задания — проблема задания, а не канала.
+     */
     @Transactional
     public void recordTemporaryFailure(UUID taskId, String error) {
-        var failures = channel.incrementFailures();
-        if (failures.consecutive() >= props.channel().unavailableAfterFailures() && !failures.blocked()) {
+        if (channel.incrementFailures().blocked()) {
+            return;
+        }
+        if (channel.distinctFailingTasks() >= props.channel().unavailableAfterFailures()) {
             open(IncidentKind.UNAVAILABLE, null, error, taskId, History.SYSTEM);
         }
     }
@@ -88,7 +95,7 @@ public class ChannelService {
     }
 
     public Optional<Incident> active() {
-        return channel.activeIncident();
+        return channel.isBlocked() ? channel.activeIncident() : Optional.empty();
     }
 
     public List<Incident> journal(int limit) {
@@ -101,45 +108,30 @@ public class ChannelService {
                 .orElseGet(() -> Map.of("state", "OPEN", "waiting", waiting));
     }
 
-    /** Закрывает сбой и возобновляет отправку: накопившаяся очередь уходит сама. */
+    /**
+     * Закрывает сбой и возобновляет отправку одной транзакцией: либо запись о сбое закрыта и канал
+     * открыт, либо не изменилось ничего. Накопившаяся очередь после этого уходит сама.
+     */
     @Transactional
     public void close(String by, String reason) {
         if (!channel.lockAndCheckBlocked()) {
             return;
         }
-        long id = channel.closeActiveIncident(by, reason, deliveries.countWaiting());
+        var id = channel.closeActiveIncident(by, reason, deliveries.countWaiting());
         channel.unblock();
-        history.addForWaitingTasks("CHANNEL_RESUMED", "Канал восстановлен (сбой № " + id + "), отправка возобновлена.");
+        history.addForWaitingTasks("CHANNEL_RESUMED", "Канал восстановлен"
+                + id.map(i -> " (сбой № " + i + ")").orElse("") + ", отправка возобновлена.");
         deliveries.makeAllDueNow();
-        log.info("Сбой канала №{} закрыт: {}", id, reason);
+        log.info("Сбой канала {} закрыт: {}", id.map(String::valueOf).orElse("—"), reason);
     }
 
-    /** Оператор сообщает, что причина устранена: проверяем канал пробным обращением. */
-    public void resume(ExternalSystem external, String by) {
-        if (active().isEmpty()) {
-            throw ApiException.conflict("Канал уже работает");
-        }
-        Reply reply = external.ping();
-        if (reply.kind() == Reply.Kind.OK) {
-            close(by, "Возобновлён оператором, пробное обращение прошло");
-            return;
-        }
-        channel.setActiveError("Пробное обращение не прошло — " + reply.describe());
-        throw ApiException.conflict("Канал не восстановлен: пробное обращение не прошло — " + reply.describe());
+    public void noteProbeFailure(String error) {
+        channel.setActiveError(error);
+        channel.scheduleProbe(seconds(props.channel().probeInterval()));
     }
 
-    /** Недоступность восстанавливается сама: раз в интервал делаем пробное обращение. */
-    public void probeIfDue(ExternalSystem external) {
-        if (!channel.unavailableProbeDue()) {
-            return;
-        }
-        Reply reply = external.ping();
-        if (reply.kind() == Reply.Kind.OK) {
-            close(History.SYSTEM, "Пробное обращение прошло, канал восстановлен автоматически");
-        } else {
-            channel.scheduleProbe(seconds(props.channel().probeInterval()));
-            channel.setActiveError(reply.describe());
-        }
+    public boolean unavailableProbeDue() {
+        return channel.unavailableProbeDue();
     }
 
     /** Возврат проблем, отложенных во время сбоя, после паузы на то, чтобы обмен догнал накопившееся (D06). */
@@ -153,7 +145,7 @@ public class ChannelService {
         }
     }
 
-    private static double seconds(java.time.Duration d) {
+    private static double seconds(Duration d) {
         return d.toMillis() / 1000.0;
     }
 }

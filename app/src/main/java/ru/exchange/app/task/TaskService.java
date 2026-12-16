@@ -73,7 +73,13 @@ public class TaskService {
         var number = tasks.insert(id, user.id(), key, UUID.randomUUID(), r.kind(), r.recipient().trim(),
                 r.amount(), r.comment() == null ? "" : r.comment().trim(), r.retryOf());
         if (number.isEmpty()) {
-            return new Created(get(user, tasks.idByRequestKey(user.id(), key)), false);
+            // та же форма отправлена повторно: возвращаем уже созданное задание
+            Task existing = tasks.get(tasks.idByRequestKey(user.id(), key));
+            if (!sameContent(existing, r)) {
+                throw ApiException.conflict("Ключ запроса уже использован для задания № " + existing.number()
+                        + " с другим содержанием");
+            }
+            return new Created(get(user, existing.id()), false);
         }
         deliveries.create(id);
         history.add(id, user.login(), "CREATED", "Задание создано.");
@@ -87,6 +93,13 @@ public class TaskService {
                     "Сейчас действует сбой канала: задание будет отправлено автоматически после восстановления.");
         }
         return new Created(get(user, id), true);
+    }
+
+    private static boolean sameContent(Task t, CreateRequest r) {
+        return t.kind().equals(r.kind()) && t.recipient().equals(r.recipient().trim())
+                && t.amount().compareTo(r.amount()) == 0
+                && t.comment().equals(r.comment() == null ? "" : r.comment().trim())
+                && java.util.Objects.equals(t.retryOf(), r.retryOf());
     }
 
     private static void validate(CreateRequest r) {
@@ -128,6 +141,7 @@ public class TaskService {
         if (deliveries.lockSendState(id).neverSent()) {
             tasks.finish(id, TaskStatus.CANCELLED, null, null, null);
             deliveries.done(id);
+            problems.closeAllSelfClosing(id, "Задание отменено до отправки");
             history.add(id, user.login(), "CANCELLED",
                     "Задание отменено инициатором до отправки во внешнюю систему.");
         } else {

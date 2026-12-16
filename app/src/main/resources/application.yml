@@ -36,7 +36,7 @@ exchange:
     backoff-max: ${BACKOFF_MAX:60s}
     stalled-after-attempts: ${STALLED_AFTER:8}
   channel:
-    unavailable-after-failures: ${CHANNEL_FAILURES:5}
+    unavailable-after-failures: ${CHANNEL_FAILURES:3}
     probe-interval: ${CHANNEL_PROBE:10s}
     return-deferred-after: ${RETURN_DEFERRED_AFTER:60s}
   reconcile:

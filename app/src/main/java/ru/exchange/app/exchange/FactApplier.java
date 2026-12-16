@@ -38,10 +38,20 @@ public class FactApplier {
     /** Вызывается внутри транзакции, в которой строка задания уже заблокирована. */
     @Transactional(propagation = Propagation.MANDATORY)
     public Outcome apply(Task task, Snapshot s, String source) {
-        if (s.seq() <= task.externalSeq() || task.status().isFinal()) {
+        if (s.seq() <= task.externalSeq()) {
             return Outcome.STALE;
         }
         TaskStatus old = task.status();
+        if (old.isFinal()) {
+            // финальный статус не перезаписывается; но если внешняя система сообщает состояние,
+            // которое ему противоречит, расхождение не должно пропасть — его увидит оператор
+            if (expected(s.state()) != old) {
+                problems.open(ProblemKind.FACT_CONFLICT, task.id(), "Задание завершено со статусом «" + old.label()
+                        + "», а внешняя система сообщает состояние " + s.state() + " (№ " + s.seq() + ", "
+                        + source + "). Статус не изменён.");
+            }
+            return Outcome.STALE;
+        }
         TaskStatus next;
         String message;
         switch (s.state()) {
@@ -86,13 +96,21 @@ public class FactApplier {
         problems.closeResolved(task.id(), "Получены сведения внешней системы: " + s.state(),
                 ProblemKind.DELIVERY_STALLED, ProblemKind.UNKNOWN_OUTCOME, ProblemKind.TECHNICAL_REJECTION);
         if (next.isFinal()) {
-            problems.closeResolved(task.id(), "Получен окончательный исход: " + next.label(),
-                    ProblemKind.RESULT_OVERDUE, ProblemKind.CANCEL_STALLED);
+            problems.closeAllSelfClosing(task.id(), "Получен окончательный исход: " + next.label());
             if (next == TaskStatus.NOT_EXECUTED && !"CONTENT".equals(s.reasonCategory())) {
                 problems.open(ProblemKind.TECHNICAL_FAILURE_INFO, task.id(),
                         "Причина неисполнения техническая: " + s.reasonText());
             }
         }
         return Outcome.APPLIED;
+    }
+
+    private static TaskStatus expected(String state) {
+        return switch (state) {
+            case "COMPLETED" -> TaskStatus.COMPLETED;
+            case "FAILED" -> TaskStatus.NOT_EXECUTED;
+            case "CANCELLED" -> TaskStatus.CANCELLED;
+            default -> null;
+        };
     }
 }

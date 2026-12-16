@@ -59,7 +59,8 @@ public class ReconcileService {
     }
 
     public Comparison reconcile(UUID taskId, String trigger, String actor) {
-        Task before = tasks.get(taskId);
+        Task before = tasks.find(taskId).orElseThrow(() -> ru.exchange.app.common.ApiException.notFound(
+                "Задание не найдено"));
         int sent = deliveries.countSent(taskId);
         if (sent == 0) {
             return new Comparison(taskId, before.number(), before.status().name(), before.status().name(),

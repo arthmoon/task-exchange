@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import ru.exchange.app.exchange.ChannelRecovery;
 import ru.exchange.app.exchange.ChannelService;
 import ru.exchange.app.exchange.Reply;
 import ru.exchange.app.support.FakeExternalSystem;
@@ -15,6 +16,8 @@ import ru.exchange.app.support.IntegrationTest;
 class ChannelAndProblemQueueTest extends IntegrationTest {
     @Autowired
     ChannelService channel;
+    @Autowired
+    ChannelRecovery recovery;
 
     private long problemOf(UUID task) {
         return jdbc.sql("select id from problem where task_id = ? and state <> 'CLOSED'")
@@ -81,7 +84,8 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
         assertThat(count("select count(*) from task where status = 'ACCEPTED'")).isEqualTo(2);
         var journal = get("/api/ops/channel/incidents", operator).body();
         assertThat(journal.get(0).path("closedBy").asString()).isEqualTo("operator1");
-        assertThat(journal.get(0).path("waitingAtClose").asInt()).isEqualTo(2);
+        // одно задание ушло пробной отправкой до закрытия сбоя, второе ждало
+        assertThat(journal.get(0).path("waitingAtClose").asInt()).isEqualTo(1);
     }
 
     @Test
@@ -107,24 +111,25 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
 
     @Test
     void unavailabilityIsRecoveredAutomaticallyByProbe() {
-        createTask(login("initiator1"), "А");
-        external.submitAlways(op -> Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
-        for (int i = 0; i < 5; i++) {
-            deliver();
+        String anna = login("initiator1");
+        for (int i = 0; i < 3; i++) {
+            createTask(anna, "Получатель " + i);
         }
+        external.submitAlways(op -> Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
+        deliver();
         assertThat(channel.isBlocked()).isTrue();
 
         external.ping(Reply.of(Reply.Kind.TEMPORARY, 503, "недоступно"));
-        channel.probeIfDue(external);
+        recovery.probeIfDue();
         assertThat(channel.isBlocked()).isTrue();
 
         external.ping(Reply.of(Reply.Kind.OK, 200, null));
         external.submitAlways(op -> FakeExternalSystem.ok(op, 1, "RECEIVED"));
-        channel.probeIfDue(external);
+        recovery.probeIfDue();
         worker.runOnce();
 
         assertThat(channel.isBlocked()).isFalse();
-        assertThat(count("select count(*) from task where status = 'ACCEPTED'")).isEqualTo(1);
+        assertThat(count("select count(*) from task where status = 'ACCEPTED'")).isEqualTo(3);
         assertThat(count("select count(*) from channel_incident where closed_by = 'система'")).isEqualTo(1);
     }
 
@@ -134,10 +139,70 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
         external.submitAlways(op -> Reply.of(Reply.Kind.CHANNEL_ACCESS, 403, "нет доступа"));
         deliver();
 
-        channel.probeIfDue(external);
+        recovery.probeIfDue();
 
         assertThat(channel.isBlocked()).isTrue();
         assertThat(external.count("PING")).isZero();
+    }
+
+    @Test
+    void afterResumeOneProbeDeliveryGoesFirstAndFailureKeepsIncidentOpen() {
+        String anna = login("initiator1");
+        String operator = login("operator1");
+        for (int i = 0; i < 4; i++) {
+            createTask(anna, "Получатель " + i);
+        }
+        external.submitAlways(op -> Reply.of(Reply.Kind.CHANNEL_CONTRACT, 404, "ответ без описания ошибки"));
+        deliver();
+        assertThat(channel.isBlocked()).isTrue();
+        long before = external.count("SUBMIT");
+
+        // пробное обращение проходит, но сама отправка заданий по-прежнему отвергается
+        external.ping(Reply.of(Reply.Kind.OK, 200, null));
+        Response r = post("/api/ops/channel/resume", operator, null);
+
+        assertThat(r.status()).isEqualTo(409);
+        assertThat(r.body().path("message").asString()).contains("пробная отправка не прошла");
+        // ушло ровно одно пробное задание, остальная очередь не тронута, новая запись о сбое не заведена
+        assertThat(external.count("SUBMIT")).isEqualTo(before + 1);
+        assertThat(channel.isBlocked()).isTrue();
+        assertThat(count("select count(*) from channel_incident")).isEqualTo(1);
+        assertThat(count("select count(*) from task where status = 'SENDING'")).isEqualTo(4);
+    }
+
+    @Test
+    void closingIncidentIsAtomic() {
+        String operator = login("operator1");
+        UUID task = createTask(login("initiator1"), "А");
+        external.submitAlways(op -> Reply.of(Reply.Kind.CHANNEL_ACCESS, 403, "нет доступа"));
+        deliver();
+        external.submitAlways(op -> FakeExternalSystem.ok(op, 1, "RECEIVED"));
+        // сбой базы данных посреди закрытия: изменение состояния канала отвергается
+        jdbc.sql("""
+                create function fail_channel_open() returns trigger language plpgsql as
+                $$ begin if new.state = 'OPEN' then raise exception 'сбой базы'; end if; return new; end $$
+                """).update();
+        jdbc.sql("create trigger fail_open before update on channel_state for each row "
+                + "execute function fail_channel_open()").update();
+        try {
+            // пробная отправка по заданию до закрытия не дойдёт: отправка задания в этой проверке отключена
+            jdbc.sql("update delivery set locked_until = now() + interval '1 minute'").update();
+            assertThat(post("/api/ops/channel/resume", operator, null).status()).isEqualTo(500);
+        } finally {
+            jdbc.sql("drop trigger fail_open on channel_state").update();
+            jdbc.sql("drop function fail_channel_open()").update();
+        }
+
+        // ничего не изменилось наполовину: запись о сбое открыта, канал приостановлен, экран это и показывает
+        assertThat(count("select count(*) from channel_incident where closed_at is null")).isEqualTo(1);
+        assertThat(channel.isBlocked()).isTrue();
+        assertThat(get("/api/ops/channel", operator).body().path("state").asString()).isEqualTo("BLOCKED");
+
+        // после устранения сбоя базы возобновление проходит обычным образом
+        jdbc.sql("update delivery set locked_until = null").update();
+        assertThat(post("/api/ops/channel/resume", operator, null).status()).isEqualTo(200);
+        worker.runOnce();
+        assertThat(status(task)).isEqualTo("ACCEPTED");
     }
 
     @Test

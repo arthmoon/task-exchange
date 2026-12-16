@@ -50,6 +50,13 @@ public class ProblemService {
         }
     }
 
+    /** Задание получило итог: все проблемы, которые закрываются сами, больше не актуальны. */
+    @Transactional
+    public void closeAllSelfClosing(UUID taskId, String note) {
+        closeResolved(taskId, note, ProblemKind.DELIVERY_STALLED, ProblemKind.UNKNOWN_OUTCOME,
+                ProblemKind.RESULT_OVERDUE, ProblemKind.CANCEL_STALLED, ProblemKind.TECHNICAL_REJECTION);
+    }
+
     /** Откладывает проблему. Статус задания при этом не меняется, обмен по нему продолжается. */
     @Transactional
     public void defer(long id, String actor, String reason) {

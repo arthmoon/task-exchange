@@ -73,7 +73,7 @@ create table delivery_attempt (
     task_id     uuid        not null references task (id),
     attempt_id  uuid        not null unique,
     kind        text        not null check (kind in ('SUBMIT', 'CANCEL', 'STATUS')),
-    trigger     text        not null check (trigger in ('AUTO', 'MANUAL', 'RECONCILE')),
+    trigger     text        not null check (trigger in ('AUTO', 'MANUAL', 'RECONCILE', 'PROBE')),
     started_at  timestamptz not null default now(),
     finished_at timestamptz,
     outcome     text,
@@ -123,6 +123,8 @@ create table channel_state (
     state                text        not null check (state in ('OPEN', 'BLOCKED')),
     incident_id          bigint,
     consecutive_failures int         not null default 0,
+    -- с какого момента идут подряд неудачные отправки (пусто — последняя отправка была удачной)
+    failing_since        timestamptz,
     next_probe_at        timestamptz,
     updated_at           timestamptz not null default now()
 );
@@ -154,7 +156,7 @@ create table problem (
     id                  bigserial   primary key,
     kind                text        not null check (kind in (
         'DELIVERY_STALLED', 'UNKNOWN_OUTCOME', 'RESULT_OVERDUE', 'CANCEL_STALLED',
-        'TECHNICAL_REJECTION', 'TECHNICAL_FAILURE_INFO', 'UNPROCESSED_MESSAGE')),
+        'TECHNICAL_REJECTION', 'TECHNICAL_FAILURE_INFO', 'UNPROCESSED_MESSAGE', 'FACT_CONFLICT')),
     state               text        not null check (state in ('CURRENT', 'DEFERRED', 'CLOSED')),
     task_id             uuid        references task (id),
     inbound_id          bigint      references inbound_message (id),

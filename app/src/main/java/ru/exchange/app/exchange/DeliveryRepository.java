@@ -52,6 +52,20 @@ public class DeliveryRepository {
                 .query((rs, n) -> new Claimed(rs.getObject(1, UUID.class), rs.getString(2))).list();
     }
 
+    /** Берёт в аренду самую старую ожидающую строку независимо от паузы — для пробной отправки. */
+    public java.util.Optional<Claimed> claimOldest(double leaseSeconds) {
+        return jdbc.sql("""
+                        update delivery d set locked_until = now() + make_interval(secs => ?)
+                        where d.task_id = (
+                            select task_id from delivery
+                            where state = 'PENDING' and (locked_until is null or locked_until < now())
+                            order by next_attempt_at limit 1 for update skip locked)
+                        returning d.task_id, d.kind
+                        """)
+                .param(leaseSeconds)
+                .query((rs, n) -> new Claimed(rs.getObject(1, UUID.class), rs.getString(2))).optional();
+    }
+
     /** Ждёт ли ещё задание именно этого действия: пока шла попытка, действие могло смениться или завершиться. */
     public boolean isPending(UUID taskId, String kind) {
         return jdbc.sql("select count(*) from delivery where task_id = ? and kind = ? and state = 'PENDING'")
@@ -134,7 +148,7 @@ public class DeliveryRepository {
     }
 
     public void makeAllDueNow() {
-        jdbc.sql("update delivery set next_attempt_at = now(), locked_until = null where state = 'PENDING'").update();
+        jdbc.sql("update delivery set next_attempt_at = now() where state = 'PENDING'").update();
     }
 
     public String lastError(UUID taskId) {

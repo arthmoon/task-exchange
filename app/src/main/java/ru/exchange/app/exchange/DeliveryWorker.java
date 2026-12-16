@@ -10,7 +10,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.exchange.app.config.AppProperties;
@@ -55,20 +54,6 @@ public class DeliveryWorker {
         this.props = props;
     }
 
-    @Scheduled(fixedDelayString = "${exchange.delivery.poll-interval}")
-    public void tick() {
-        if (!props.delivery().enabled()) {
-            return;
-        }
-        try {
-            channel.probeIfDue(external);
-            channel.returnDeferredIfDue();
-            runOnce();
-        } catch (Exception e) {
-            log.error("Ошибка цикла доставки", e);
-        }
-    }
-
     /** Один проход: берёт пачку готовых к отправке строк и обрабатывает их параллельно. */
     public int runOnce() {
         if (channel.isBlocked()) {
@@ -90,21 +75,30 @@ public class DeliveryWorker {
     }
 
     /** Одна попытка доставки. У каждой попытки свой идентификатор для трассировки (D04). */
-    public void attempt(UUID taskId, String kind, String trigger) {
+    public Reply attempt(UUID taskId, String kind, String trigger) {
         Task task = tasks.get(taskId);
         UUID attemptId = UUID.randomUUID();
         long attemptRow = deliveries.startAttempt(taskId, attemptId, kind, trigger);
-        Reply reply = "CANCEL".equals(kind) ? external.cancel(task.operationId(), attemptId)
-                : external.submit(task, attemptId);
+        Reply reply;
+        try {
+            reply = "CANCEL".equals(kind) ? external.cancel(task.operationId(), attemptId)
+                    : external.submit(task, attemptId);
+        } catch (RuntimeException e) {
+            // непредвиденный сбой внутри обращения учитывается как неудачная попытка, а не теряется
+            log.error("Сбой при обращении к внешней системе по заданию {}", taskId, e);
+            reply = Reply.of(Reply.Kind.TEMPORARY, 0, "внутренняя ошибка при обращении: " + e.getMessage());
+        }
+        Reply outcome = reply;
         // изменения состояния канала выполняются после фиксации транзакции задания: так транзакция,
         // удерживающая блокировку задания, никогда не ждёт блокировку канала, и взаимных блокировок нет
         List<Runnable> afterCommit = new ArrayList<>();
-        tx.executeWithoutResult(s -> handle(taskId, kind, attemptRow, reply, afterCommit));
+        tx.executeWithoutResult(s -> handle(taskId, kind, attemptRow, outcome, afterCommit));
         afterCommit.forEach(Runnable::run);
-        if (reply.kind() == Reply.Kind.UNPARSEABLE) {
-            // исход неизвестен: не шлём повторы вслепую, а уточняем состояние запросом
+        if (outcome.kind() == Reply.Kind.UNPARSEABLE) {
+            // исход неизвестен: повтор запланирован (он безопасен), а состояние сразу уточняется запросом
             statusCheck(taskId, "RECONCILE");
         }
+        return outcome;
     }
 
     private void handle(UUID taskId, String kind, long attemptRow, Reply reply, List<Runnable> after) {
@@ -137,9 +131,7 @@ public class DeliveryWorker {
                     deliveries.done(taskId);
                     history.add(taskId, History.EXTERNAL, "REJECTED",
                             "Внешняя система отклонила задание из-за содержания: " + reply.message() + ".");
-                    problems.closeResolved(taskId, "Задание отклонено по содержанию",
-                            ProblemKind.DELIVERY_STALLED, ProblemKind.UNKNOWN_OUTCOME,
-                            ProblemKind.TECHNICAL_REJECTION);
+                    problems.closeAllSelfClosing(taskId, "Задание отклонено по содержанию");
                 } else if (current) {
                     retryLater(taskId, kind, reply, false, after);
                 }
@@ -157,7 +149,11 @@ public class DeliveryWorker {
                     }
                     problems.open(ProblemKind.TECHNICAL_REJECTION, taskId, reply.describe());
                 } else if (current) {
+                    // отказ на запрос отмены: повторяем, но оператору показываем сразу — по контракту
+                    // отмена подтверждается даже для операции, которую внешняя система ещё не получала
                     retryLater(taskId, kind, reply, false, after);
+                    problems.open(ProblemKind.CANCEL_STALLED, taskId,
+                            "Внешняя система не подтверждает отмену — " + reply.describe());
                 }
             }
             case TEMPORARY -> {
@@ -191,7 +187,12 @@ public class DeliveryWorker {
     private void retryLater(UUID taskId, String kind, Reply reply, boolean countsForChannel,
                             List<Runnable> after) {
         int attempts = deliveries.registerFailure(taskId, reply.describe());
-        Duration pause = reply.retryAfter() != null ? reply.retryAfter() : backoff(attempts);
+        Duration pause = backoff(attempts);
+        if (reply.retryAfter() != null) {
+            // пауза, названная внешней системой, принимается в разумных пределах
+            pause = Duration.ofMillis(Math.max(props.delivery().backoffBase().toMillis(),
+                    Math.min(reply.retryAfter().toMillis(), Duration.ofHours(1).toMillis())));
+        }
         deliveries.scheduleNext(taskId, pause.toMillis() / 1000.0);
         if (attempts == 1) {
             history.add(taskId, History.SYSTEM, "DELIVERY_RETRY",
