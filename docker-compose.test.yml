@@ -1,0 +1,101 @@
+# Автоматические проверки в Docker.
+#
+# Правила и технические риски на настоящем PostgreSQL (основное приложение и эмулятор):
+#   docker compose -f docker-compose.test.yml run --rm tests
+#
+# Сквозные сценарии: приложение и эмулятор как отдельные процессы со своими базами:
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build app emulator
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm e2e
+#
+# Замер производительности (5000 заданий, 20 пользователей), на чистых базах:
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
+#   SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build app emulator
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm load
+name: exchange
+
+services:
+  test-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - ./tools/test-db-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d emulator_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  tests:
+    image: maven:3.9-eclipse-temurin-21
+    working_dir: /src
+    volumes:
+      - .:/src
+      - maven-cache:/root/.m2
+    environment:
+      TEST_DB_URL: jdbc:postgresql://test-db:5432/exchange_test
+      TEST_EMULATOR_DB_URL: jdbc:postgresql://test-db:5432/emulator_test
+    command: mvn -B -ntp -pl app,emulator -am test
+    depends_on:
+      test-db:
+        condition: service_healthy
+
+  # сквозные тесты идут на укороченных паузах, чтобы сценарии сбоев проходили за секунды
+  app:
+    environment:
+      BACKOFF_BASE: 500ms
+      BACKOFF_MAX: 3s
+      CHANNEL_PROBE: 2s
+      RESULT_OVERDUE_AFTER: 6s
+      RECONCILE_INTERVAL: 5s
+      RETURN_DEFERRED_AFTER: 3s
+      DELIVERY_POLL: 200ms
+
+  emulator:
+    environment:
+      EXECUTION_DELAY: 1s
+
+  e2e:
+    image: maven:3.9-eclipse-temurin-21
+    working_dir: /src
+    volumes:
+      - .:/src
+      - maven-cache:/root/.m2
+    environment:
+      E2E: "true"
+      E2E_APP_URL: http://app:8080
+      E2E_EMULATOR_URL: http://emulator:8090
+      # число исполнений проверяется ещё и напрямую по базе эмулятора
+      E2E_EMULATOR_DB_URL: jdbc:postgresql://emulator-db:5432/emulator
+      E2E_EMULATOR_DB_USER: emulator
+      E2E_EMULATOR_DB_PASSWORD: emulator
+    command: mvn -B -ntp -pl e2e -am test -Dtest=ExchangeScenariosIT -Dsurefire.failIfNoSpecifiedTests=false
+    depends_on:
+      app:
+        condition: service_healthy
+      emulator:
+        condition: service_healthy
+
+  load:
+    image: maven:3.9-eclipse-temurin-21
+    working_dir: /src
+    volumes:
+      - .:/src
+      - maven-cache:/root/.m2
+    environment:
+      LOAD: "true"
+      LOAD_SECONDS: ${LOAD_SECONDS:-120}
+      E2E_APP_URL: http://app:8080
+      E2E_EMULATOR_URL: http://emulator:8090
+    command: mvn -B -ntp -pl e2e -am test -Dtest=LoadIT -Dsurefire.failIfNoSpecifiedTests=false
+    depends_on:
+      app:
+        condition: service_healthy
+      emulator:
+        condition: service_healthy
+
+volumes:
+  maven-cache:

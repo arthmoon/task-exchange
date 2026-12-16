@@ -40,7 +40,9 @@ class ExchangeScenariosIT {
     @BeforeAll
     static void requireRunningStack() {
         Assumptions.assumeTrue("true".equals(System.getenv("E2E")), "сквозные тесты включаются переменной E2E=true");
-        Assumptions.assumeTrue(Stack.reachable(), "приложение и эмулятор должны быть запущены");
+        // когда тесты запрошены явно, недоступный стенд — ошибка, а не повод молча их пропустить
+        org.assertj.core.api.Assertions.assertThat(Stack.reachable())
+                .as("приложение и эмулятор должны быть запущены и доступны").isTrue();
     }
 
     @BeforeEach

@@ -1,0 +1,9 @@
+.git
+.sync
+.m2cache
+m2cache.tar.gz
+agent-sessions
+**/target
+**/node_modules
+web/dist
+app/src/main/resources/static

@@ -1,0 +1,94 @@
+# Запуск с чистого окружения: docker compose up --build
+# Основное приложение и интерфейс: http://localhost:8080   Эмулятор внешней системы: http://localhost:8090
+name: exchange
+
+services:
+  app-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: exchange
+      POSTGRES_USER: exchange
+      POSTGRES_PASSWORD: exchange
+    volumes:
+      - app-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exchange -d exchange"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # у эмулятора собственная база: его состояние и учёт исполнений не зависят от основного приложения (D08)
+  emulator-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: emulator
+      POSTGRES_USER: emulator
+      POSTGRES_PASSWORD: emulator
+    volumes:
+      - emulator-db-data:/var/lib/postgresql/data
+    ports:
+      - "${EMULATOR_DB_PORT:-5442}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U emulator -d emulator"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  emulator:
+    build:
+      context: .
+      target: emulator
+    environment:
+      DB_URL: jdbc:postgresql://emulator-db:5432/emulator
+      DB_USER: emulator
+      DB_PASSWORD: emulator
+      CALLBACK_URL: http://app:8080/api/external/events
+      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:-demo-external-key}
+      CALLBACK_KEY: ${CALLBACK_KEY:-demo-callback-key}
+      EXECUTION_DELAY: ${EXECUTION_DELAY:-3s}
+    ports:
+      - "8090:8090"
+    depends_on:
+      emulator-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/8090'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      DB_URL: jdbc:postgresql://app-db:5432/exchange
+      DB_USER: exchange
+      DB_PASSWORD: exchange
+      EXTERNAL_URL: http://emulator:8090
+      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:-demo-external-key}
+      CALLBACK_KEY: ${CALLBACK_KEY:-demo-callback-key}
+      # паузы подобраны для демонстрации: сбой и восстановление видны за секунды, а не за минуты
+      BACKOFF_BASE: ${BACKOFF_BASE:-2s}
+      BACKOFF_MAX: ${BACKOFF_MAX:-15s}
+      CHANNEL_PROBE: ${CHANNEL_PROBE:-5s}
+      RESULT_OVERDUE_AFTER: ${RESULT_OVERDUE_AFTER:-60s}
+      RECONCILE_INTERVAL: ${RECONCILE_INTERVAL:-30s}
+      RETURN_DEFERRED_AFTER: ${RETURN_DEFERRED_AFTER:-20s}
+      # наполнение реестра для замеров: SEED_TASKS=5000 SEED_USERS=20 docker compose up
+      SEED_TASKS: ${SEED_TASKS:-0}
+      SEED_USERS: ${SEED_USERS:-0}
+    ports:
+      - "8080:8080"
+    depends_on:
+      app-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/8080'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+volumes:
+  app-db-data:
+  emulator-db-data:
