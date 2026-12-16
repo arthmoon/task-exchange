@@ -1,1 +1,11 @@
 agent-sessions/
+.sync/
+.m2cache/
+m2cache.tar.gz
+target/
+node_modules/
+dist/
+.idea/
+*.iml
+.DS_Store
+.env
