@@ -18,6 +18,7 @@ public record TaskView(UUID id, long number, String kind, String recipient, BigD
 
     /** Сведения об обмене — только для оператора и наблюдателя. */
     public record Exchange(UUID operationId, long externalSeq, String deliveryKind, String deliveryState,
-                           int attempts, OffsetDateTime nextAttemptAt, String lastError) {
+                           int attempts, OffsetDateTime nextAttemptAt, String lastError,
+                           boolean channelBlocked) {
     }
 }

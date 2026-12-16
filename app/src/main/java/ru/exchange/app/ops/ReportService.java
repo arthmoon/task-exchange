@@ -54,7 +54,7 @@ public class ReportService {
         return new Report(start, end, total.completed(), total.amount(), reports.rows(start, end, owner, limit));
     }
 
-    private static ZoneId zone(String zone) {
+    public static ZoneId zone(String zone) {
         try {
             return zone == null || zone.isBlank() ? ZoneOffset.UTC : ZoneId.of(zone);
         } catch (DateTimeException e) {
@@ -68,6 +68,8 @@ public class ReportService {
         Map<String, Long> byStatus = tasks.countByStatus();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("byStatus", byStatus);
+        // «Задерживается» — часть «Отправляется»: при сбое канала ждут все, иначе — задания с неудачными попытками
+        out.put("delayed", channel.isBlocked() ? byStatus.get("SENDING") : deliveries.countSendingWithFailures());
         out.put("total", byStatus.values().stream().mapToLong(Long::longValue).sum());
         out.put("problems", problems.counts());
         out.put("channel", channel.status());

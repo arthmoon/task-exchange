@@ -119,13 +119,23 @@ public class ProblemService {
     }
 
     public List<ProblemView> list(String state, int limit) {
+        boolean blocked = channel.isBlocked();
         return problems.list(state, limit).stream()
                 .map(r -> new ProblemView(r.id(), r.kind().name(), r.kind().label(), r.kind().closesItself(),
                         r.state(), r.taskId(), r.taskNumber(), r.taskStatus(),
-                        r.taskStatus() == null ? null : TaskStatus.valueOf(r.taskStatus()).label(), r.inboundId(),
+                        statusLabel(r.taskStatus(), r.taskAttempts(), blocked), r.inboundId(),
                         r.inboundRaw(), r.details(), r.openedAt(), r.deferredAt(), r.deferredBy(), r.deferReason(),
                         r.deferredIncidentId(), r.closedAt(), r.closedBy(), r.closeNote()))
                 .toList();
+    }
+
+    /** Тот же отображаемый статус, что в реестре: «Отправляется» с неудачами или при сбое — «Задерживается». */
+    private static String statusLabel(String status, int attempts, boolean blocked) {
+        if (status == null) {
+            return null;
+        }
+        TaskStatus s = TaskStatus.valueOf(status);
+        return s == TaskStatus.SENDING && (attempts > 0 || blocked) ? "Задерживается" : s.label();
     }
 
     public Map<String, Long> counts() {

@@ -15,7 +15,7 @@ public class ChannelRepository {
     public record Incident(long id, String kind, String kindLabel, OffsetDateTime openedAt, String openedBy,
                            Integer httpStatus, String lastError, UUID triggerTaskId, int waitingAtOpen,
                            OffsetDateTime closedAt, String closedBy, String closeReason, Integer waitingAtClose,
-                           OffsetDateTime deferredReturnedAt) {
+                           OffsetDateTime deferredReturnedAt, Integer deferredReturned) {
     }
 
     public record Failures(int consecutive, boolean blocked) {
@@ -142,8 +142,9 @@ public class ChannelRepository {
                 .param(pauseSeconds).query(Long.class).list();
     }
 
-    public void markDeferredReturned(long incidentId) {
-        jdbc.sql("update channel_incident set deferred_returned_at = now() where id = ?").param(incidentId).update();
+    public void markDeferredReturned(long incidentId, int returned) {
+        jdbc.sql("update channel_incident set deferred_returned_at = now(), deferred_returned = ? where id = ?")
+                .params(returned, incidentId).update();
     }
 
     private static Incident map(ResultSet rs, int n) throws SQLException {
@@ -154,6 +155,7 @@ public class ChannelRepository {
                 rs.getObject("trigger_task_id", UUID.class), rs.getInt("waiting_at_open"),
                 rs.getObject("closed_at", OffsetDateTime.class), rs.getString("closed_by"),
                 rs.getString("close_reason"), (Integer) rs.getObject("waiting_at_close"),
-                rs.getObject("deferred_returned_at", OffsetDateTime.class));
+                rs.getObject("deferred_returned_at", OffsetDateTime.class),
+                (Integer) rs.getObject("deferred_returned"));
     }
 }

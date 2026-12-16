@@ -56,10 +56,10 @@ public class FactApplier {
             tasks.noteSeenSeq(task.id(), s.seq());
             if (expected(s.state()) != old) {
                 problems.open(ProblemKind.FACT_CONFLICT, task.id(), "Задание завершено со статусом «" + old.label()
-                        + "», а внешняя система сообщает состояние " + s.state() + " (№ " + s.seq() + ", "
+                        + "», а внешняя система сообщает состояние «" + s.stateLabel() + "» (№ " + s.seq() + ", "
                         + source + "). Статус не изменён.");
-                history.technical(task.id(), History.EXTERNAL, "FACT_CONFLICT", "Состояние № " + s.seq() + " ("
-                        + s.state() + ") противоречит итогу «" + old.label() + "»: не применено, показано оператору.");
+                history.technical(task.id(), History.EXTERNAL, "FACT_CONFLICT", "Состояние № " + s.seq() + " («"
+                        + s.stateLabel() + "») противоречит итогу «" + old.label() + "»: не применено, показано оператору.");
                 return Outcome.CONFLICT;
             }
             return Outcome.STALE;
@@ -77,7 +77,7 @@ public class FactApplier {
             }
             case "FAILED" -> {
                 next = TaskStatus.NOT_EXECUTED;
-                message = "Внешняя система не исполнила задание: " + s.reasonText() + ".";
+                message = "Внешняя система не исполнила задание: " + s.reasonPlain() + ".";
             }
             case "CANCELLED" -> {
                 next = TaskStatus.CANCELLED;
@@ -96,7 +96,9 @@ public class FactApplier {
                 s.reasonCategory(), s.reasonCode(), s.reasonMessage(), cancelNote);
         history.add(task.id(), History.EXTERNAL, "FACT_" + s.state(), message);
         history.technical(task.id(), History.SYSTEM, "FACT_SOURCE",
-                "Состояние № " + s.seq() + " (" + s.state() + ") получено: " + source + ".");
+                "Состояние № " + s.seq() + " («" + s.stateLabel() + "»"
+                        + (s.reasonCode() == null ? "" : ", код причины " + s.reasonCode()) + ") получено: "
+                        + source + ".");
 
         // исходящее действие больше не нужно: получение подтверждено либо исход окончательный
         if (next.isFinal()) {
@@ -105,7 +107,7 @@ public class FactApplier {
             deliveries.doneIfSubmit(task.id());
         }
 
-        problems.closeResolved(task.id(), "Получены сведения внешней системы: " + s.state(),
+        problems.closeResolved(task.id(), "Получены сведения внешней системы: операция " + s.stateLabel(),
                 ProblemKind.DELIVERY_STALLED, ProblemKind.UNKNOWN_OUTCOME, ProblemKind.TECHNICAL_REJECTION);
         if (next.isFinal()) {
             problems.closeAllSelfClosing(task.id(), "Получен окончательный исход: " + next.label());

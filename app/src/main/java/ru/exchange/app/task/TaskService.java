@@ -19,7 +19,10 @@ import ru.exchange.app.ops.ProblemService;
 
 @Service
 public class TaskService {
-    public static final Set<String> KINDS = Set.of("PAYMENT", "REPORT", "RECONCILIATION", "TRANSFER");
+    /** Виды поручений и их названия. */
+    public static final Map<String, String> KIND_LABELS = Map.of("PAYMENT", "Оплата", "TRANSFER", "Перевод",
+            "REPORT", "Выгрузка отчёта", "RECONCILIATION", "Сверка остатков");
+    public static final Set<String> KINDS = KIND_LABELS.keySet();
     private static final Set<TaskStatus> RETRYABLE =
             Set.of(TaskStatus.NOT_EXECUTED, TaskStatus.REJECTED, TaskStatus.CANCELLED);
 
@@ -90,7 +93,7 @@ public class TaskService {
         }
         if (channel.isBlocked()) {
             history.add(id, History.SYSTEM, "CHANNEL_BLOCKED",
-                    "Сейчас действует сбой канала: задание будет отправлено автоматически после восстановления.");
+                    "Сейчас нет связи с внешней системой: задание будет отправлено автоматически после восстановления.");
         }
         return new Created(get(user, id), true);
     }
@@ -112,9 +115,11 @@ public class TaskService {
         if (r.recipient() == null || r.recipient().isBlank() || r.recipient().length() > 200) {
             throw ApiException.badRequest("Укажите получателя (до 200 символов)");
         }
-        if (r.amount() == null || r.amount().signum() <= 0 || r.amount().precision() - r.amount().scale() > 12
-                || r.amount().scale() > 2) {
+        if (r.amount() == null || r.amount().signum() <= 0 || r.amount().stripTrailingZeros().scale() > 2) {
             throw ApiException.badRequest("Сумма должна быть больше нуля, не более двух знаков после запятой");
+        }
+        if (r.amount().precision() - r.amount().scale() > 12) {
+            throw ApiException.badRequest("Сумма слишком большая: допускается не более 12 знаков до запятой");
         }
         if (r.comment() != null && r.comment().length() > 1000) {
             throw ApiException.badRequest("Комментарий слишком длинный (до 1000 символов)");
@@ -199,7 +204,7 @@ public class TaskService {
         // сведения об обмене — только оператору и наблюдателю
         TaskView.Exchange exchange = user.is(Role.INITIATOR) ? null : new TaskView.Exchange(t.operationId(),
                 t.externalSeq(), row.deliveryKind(), row.deliveryState(), row.attempts(), row.nextAttemptAt(),
-                row.lastError());
+                row.lastError(), blocked);
         return new TaskView(t.id(), t.number(), t.kind(), t.recipient(), t.amount(), t.comment(),
                 t.status().name(), delayed ? "DELAYED" : t.status().name(),
                 delayed ? "Задерживается" : t.status().label(), needsAction, hint(t, delayed, blocked, retried),
@@ -226,13 +231,14 @@ public class TaskService {
             case ACCEPTED -> "Внешняя система получила задание и выполняет его. Ваших действий не требуется.";
             case OPERATOR_REVIEW -> "Техническая проблема при передаче. Разбирается оператор, "
                     + "ваших действий не требуется.";
-            case CANCEL_REQUESTED -> "Ждём подтверждения отмены от внешней системы.";
-            case COMPLETED -> t.cancelNote() != null ? "Результат получен. " + t.cancelNote() : "Результат получен.";
+            case CANCEL_REQUESTED -> "Ждём подтверждения отмены от внешней системы. Ваших действий не требуется.";
+            case COMPLETED -> (t.cancelNote() != null ? "Результат получен. " + t.cancelNote() : "Результат получен.")
+                    + " Ваших действий не требуется.";
             case NOT_EXECUTED -> "Внешняя система не исполнила задание: " + reason + "."
                     + (retried ? " Задание уже повторено." : " Вы можете повторить задание.");
             case REJECTED -> "Задание отклонено: " + reason + "."
                     + (retried ? " Задание уже повторено." : " Исправьте данные и повторите.");
-            case CANCELLED -> "Задание отменено и исполнено не будет.";
+            case CANCELLED -> "Задание отменено и исполнено не будет. Ваших действий не требуется.";
         };
     }
 

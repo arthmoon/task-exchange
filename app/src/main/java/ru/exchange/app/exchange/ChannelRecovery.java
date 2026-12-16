@@ -33,12 +33,13 @@ public class ChannelRecovery {
         if (!channel.isBlocked()) {
             throw ApiException.conflict("Канал уже работает");
         }
+        int waited = deliveries.countWaiting();
         String failure = probe();
         if (failure != null) {
             channel.noteProbeFailure(failure);
             throw ApiException.conflict("Канал не восстановлен: " + failure);
         }
-        channel.close(by, "Возобновлён оператором, пробная отправка прошла");
+        channel.close(by, "Возобновлён оператором, проба прошла", waited);
     }
 
     /** Недоступность восстанавливается сама: раз в интервал делается проба. */
@@ -46,11 +47,12 @@ public class ChannelRecovery {
         if (!channel.unavailableProbeDue()) {
             return;
         }
+        int waited = deliveries.countWaiting();
         String failure = probe();
         if (failure != null) {
             channel.noteProbeFailure(failure);
         } else {
-            channel.close(History.SYSTEM, "Пробная отправка прошла, канал восстановлен автоматически");
+            channel.close(History.SYSTEM, "Проба прошла, канал восстановлен автоматически", waited);
         }
     }
 

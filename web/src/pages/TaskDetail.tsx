@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { attemptKind, dateTime, dispositionLabel, kindLabel, money, outcomeLabel, time, triggerLabel } from "../format";
+import { attemptKind, dateTime, dispositionLabel, kindLabel, money, outcomeLabel, stateLabel, time, triggerLabel } from "../format";
 import { navigate, usePolling } from "../hooks";
 import type { Comparison, ExchangeLog, Task, TaskEvent, User } from "../types";
 import { Dialog, ErrorBox, Loading, Notice, StatusBadge } from "../ui";
@@ -195,7 +195,7 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
                 <button className="btn" onClick={reconcile} disabled={busy}>
                   {busy ? "Сверяется…" : "Сверить с внешней системой"}
                 </button>
-                {waitingToSend && (
+                {waitingToSend && !t.exchange.channelBlocked && (
                   <button className="btn" onClick={() => setAction("sendNow")}>
                     Отправить сейчас
                   </button>
@@ -214,6 +214,9 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
                   </>
                 )}
               </div>
+            )}
+            {waitingToSend && t.exchange.channelBlocked && (
+              <p className="muted small">Действует сбой канала: задание уйдёт само после его устранения.</p>
             )}
             {comparison && (
               <Notice tone={VERDICTS[comparison.result.verdict].tone}>
@@ -273,7 +276,7 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
                         {outcomeLabel(a.outcome)}
                         {a.detail && <div className="muted small">{a.detail}</div>}
                       </td>
-                      <td className="mono small">{a.attempt_id.slice(0, 8)}…</td>
+                      <td className="mono small">{a.attempt_id}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -298,7 +301,7 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
                     <tr key={m.id}>
                       <td className="nowrap">{time(m.received_at)}</td>
                       <td>
-                        № {m.seq} {m.state}
+                        № {m.seq} · {stateLabel(m.state)}
                       </td>
                       <td>
                         {dispositionLabel(m.disposition)}

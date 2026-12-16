@@ -15,6 +15,7 @@ public class ProblemRepository {
     }
 
     public record Row(long id, ProblemKind kind, String state, UUID taskId, Long taskNumber, String taskStatus,
+                      int taskAttempts,
                       Long inboundId, String inboundRaw, String details, OffsetDateTime openedAt,
                       OffsetDateTime deferredAt, String deferredBy, String deferReason, Long deferredIncidentId,
                       OffsetDateTime closedAt, String closedBy, String closeNote) {
@@ -103,9 +104,10 @@ public class ProblemRepository {
     public List<Row> list(String state, int limit) {
         return jdbc.sql("""
                         select p.*, t.number as task_number, t.status as task_status,
-                               left(m.raw, 2000) as inbound_raw
+                               coalesce(d.attempts, 0) as task_attempts, left(m.raw, 2000) as inbound_raw
                         from problem p
                         left join task t on t.id = p.task_id
+                        left join delivery d on d.task_id = p.task_id
                         left join inbound_message m on m.id = p.inbound_id
                         where p.state = ?
                         order by case when p.state = 'CLOSED' then p.closed_at end desc nulls last, p.opened_at
@@ -115,7 +117,7 @@ public class ProblemRepository {
                 .query((rs, n) -> new Row(rs.getLong("id"), ProblemKind.valueOf(rs.getString("kind")),
                         rs.getString("state"), rs.getObject("task_id", UUID.class),
                         (Long) rs.getObject("task_number"), rs.getString("task_status"),
-                        (Long) rs.getObject("inbound_id"), rs.getString("inbound_raw"), rs.getString("details"),
+                        rs.getInt("task_attempts"), (Long) rs.getObject("inbound_id"), rs.getString("inbound_raw"), rs.getString("details"),
                         rs.getObject("opened_at", OffsetDateTime.class),
                         rs.getObject("deferred_at", OffsetDateTime.class), rs.getString("deferred_by"),
                         rs.getString("defer_reason"), (Long) rs.getObject("deferred_incident_id"),

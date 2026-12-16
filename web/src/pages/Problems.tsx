@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api } from "../api";
-import { dateTime } from "../format";
+import { dateTime, problemAction } from "../format";
 import { usePolling } from "../hooks";
-import type { Problem, ProblemList, User } from "../types";
+import type { Problem, ProblemList, ProblemLogEntry, User } from "../types";
 import { Dialog, Empty, ErrorBox, Loading } from "../ui";
 
-type Queue = "CURRENT" | "DEFERRED";
+type Queue = "CURRENT" | "DEFERRED" | "CLOSED";
 type Pending = { kind: "defer" | "return" | "close"; problem: Problem } | null;
 
 /** Очереди проблем заданий. Откладывание не меняет статус задания (D06). */
@@ -13,6 +13,19 @@ export function Problems({ user, initialQueue }: { user: User; initialQueue: Que
   const operator = user.role === "OPERATOR";
   const [queue, setQueue] = useState<Queue>(initialQueue);
   const [pending, setPending] = useState<Pending>(null);
+  // журнал действий по проблеме: кто и когда её отложил, вернул, закрыл и с каким пояснением
+  const [opened, setOpened] = useState<{ id: number; entries: ProblemLogEntry[] | null; error: string | null } | null>(null);
+  const toggleLog = (id: number) => {
+    if (opened?.id === id) {
+      setOpened(null);
+      return;
+    }
+    setOpened({ id, entries: null, error: null });
+    api
+      .get<ProblemLogEntry[]>(`/api/ops/problems/${id}/log`)
+      .then((entries) => setOpened((o) => (o?.id === id ? { id, entries, error: null } : o)))
+      .catch((e: Error) => setOpened((o) => (o?.id === id ? { id, entries: null, error: e.message } : o)));
+  };
   const { data, error, loading, reload } = usePolling(
     () => api.get<ProblemList>(`/api/ops/problems?state=${queue}`),
     [queue],
@@ -37,11 +50,16 @@ export function Problems({ user, initialQueue }: { user: User; initialQueue: Que
         <button role="tab" aria-selected={queue === "DEFERRED"} onClick={() => setQueue("DEFERRED")}>
           Отложенные <span className="count">{data?.counts.deferred ?? "…"}</span>
         </button>
+        <button role="tab" aria-selected={queue === "CLOSED"} onClick={() => setQueue("CLOSED")}>
+          Закрытые
+        </button>
       </div>
       <ErrorBox message={error} />
       {loading && !data && <Loading />}
       {data && data.items.length === 0 && (
-        <Empty>{queue === "CURRENT" ? "Текущих проблем нет." : "Отложенных проблем нет."}</Empty>
+        <Empty>
+          {queue === "CURRENT" ? "Текущих проблем нет." : queue === "DEFERRED" ? "Отложенных проблем нет." : "Закрытых проблем пока нет."}
+        </Empty>
       )}
       {data && data.items.length > 0 && (
         <table className="table">
@@ -52,12 +70,14 @@ export function Problems({ user, initialQueue }: { user: User; initialQueue: Que
               <th>Задание</th>
               <th>Подробности</th>
               {queue === "DEFERRED" && <th>Отложена</th>}
-              {operator && <th />}
+              {queue === "CLOSED" && <th>Закрыта</th>}
+              <th />
             </tr>
           </thead>
           <tbody>
             {data.items.map((p) => (
-              <tr key={p.id}>
+              <Fragment key={p.id}>
+              <tr>
                 <td className="nowrap">{dateTime(p.openedAt)}</td>
                 <td>
                   {p.kindLabel}
@@ -88,18 +108,26 @@ export function Problems({ user, initialQueue }: { user: User; initialQueue: Que
                     )}
                   </td>
                 )}
-                {operator && (
-                  <td className="nowrap">
-                    <div className="actions column">
-                      {queue === "CURRENT" ? (
-                        <button className="btn btn-small" onClick={() => setPending({ kind: "defer", problem: p })}>
-                          Отложить
-                        </button>
-                      ) : (
-                        <button className="btn btn-small" onClick={() => setPending({ kind: "return", problem: p })}>
-                          Вернуть в очередь
-                        </button>
-                      )}
+                {queue === "CLOSED" && (
+                  <td className="small">
+                    {dateTime(p.closedAt)} · {p.closedBy}
+                    <div>{p.closeNote}</div>
+                  </td>
+                )}
+                <td className="nowrap">
+                  <div className="actions column">
+                    {operator && queue === "CURRENT" && (
+                      <button className="btn btn-small" onClick={() => setPending({ kind: "defer", problem: p })}>
+                        Отложить
+                      </button>
+                    )}
+                    {operator && queue === "DEFERRED" && (
+                      <button className="btn btn-small" onClick={() => setPending({ kind: "return", problem: p })}>
+                        Вернуть в очередь
+                      </button>
+                    )}
+                    {operator && queue !== "CLOSED" && (
+                      <>
                       {p.kind === "TECHNICAL_REJECTION" && p.taskId && (
                         <a className="small" href={`#/tasks/${p.taskId}`}>
                           Решить в задании
@@ -110,10 +138,37 @@ export function Problems({ user, initialQueue }: { user: User; initialQueue: Que
                           Разобрано
                         </button>
                       )}
-                    </div>
-                  </td>
-                )}
+                      </>
+                    )}
+                    <button className="btn btn-small" aria-expanded={opened?.id === p.id} onClick={() => toggleLog(p.id)}>
+                      {opened?.id === p.id ? "Скрыть журнал" : "Журнал"}
+                    </button>
+                  </div>
+                </td>
               </tr>
+              {opened?.id === p.id && (
+                <tr className="details">
+                  <td colSpan={6}>
+                    {opened.error && <ErrorBox message={opened.error} />}
+                    {!opened.entries && !opened.error && <Loading />}
+                    {opened.entries && (
+                      <ol className="timeline">
+                        {opened.entries.map((e, i) => (
+                          <li key={i}>
+                            <span className="when">{dateTime(e.at)}</span>
+                            <span className="who">{e.actor}</span>
+                            <span>
+                              {problemAction(e.action)}
+                              {e.note && `: ${e.note}`}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

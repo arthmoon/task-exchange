@@ -84,8 +84,8 @@ class ChannelAndProblemQueueTest extends IntegrationTest {
         assertThat(count("select count(*) from task where status = 'ACCEPTED'")).isEqualTo(2);
         var journal = get("/api/ops/channel/incidents", operator).body();
         assertThat(journal.get(0).path("closedBy").asString()).isEqualTo("operator1");
-        // одно задание ушло пробной отправкой до закрытия сбоя, второе ждало
-        assertThat(journal.get(0).path("waitingAtClose").asInt()).isEqualTo(1);
+        // в журнале — сколько заданий ждало до пробы: оба, включая то, что ушло пробной отправкой
+        assertThat(journal.get(0).path("waitingAtClose").asInt()).isEqualTo(2);
     }
 
     @Test

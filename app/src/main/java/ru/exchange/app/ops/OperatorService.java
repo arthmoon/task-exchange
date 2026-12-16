@@ -93,7 +93,7 @@ public class OperatorService {
         requireExists(taskId);
         Reply state = worker.statusCheck(taskId, "MANUAL");
         if (state.kind() == Reply.Kind.OK) {
-            throw ApiException.conflict("Внешняя система знает эту операцию (состояние " + state.snapshot().state()
+            throw ApiException.conflict("Внешняя система знает эту операцию (она " + state.snapshot().stateLabel()
                     + "): её сведения применены, передавать задание инициатору нельзя");
         }
         if (state.kind() != Reply.Kind.UNKNOWN_OPERATION) {
@@ -123,8 +123,8 @@ public class OperatorService {
             deliveries.requeueSubmitAfter(taskId, 10);
             problems.closeResolved(taskId, "Оператор определил, что причина — сбой канала",
                     ProblemKind.TECHNICAL_REJECTION);
-            history.add(taskId, user.login(), "ESCALATED", "Оператор определил, что причина — сбой канала. "
-                    + "Задание будет отправлено после восстановления.");
+            history.add(taskId, user.login(), "ESCALATED", "Оператор определил, что причина в связи с внешней "
+                    + "системой, а не в задании. Задание будет отправлено после восстановления.");
             return "Открыт оператором" + (note == null || note.isBlank() ? "" : ": " + note.trim())
                     + (last.isBlank() ? "" : ". Исходная ошибка — " + last);
         });

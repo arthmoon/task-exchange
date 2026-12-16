@@ -39,10 +39,15 @@ export function SummaryPage() {
             <tbody>
               {ORDER.map((s) => (
                 <tr key={s}>
-                  <td>{s === "SENDING" ? "Отправляется или задерживается" : STATUS_LABELS[s]}</td>
-                  <td className="num">{data.byStatus[s] ?? 0}</td>
+                  <td>{STATUS_LABELS[s]}</td>
+                  {/* «Задерживается» — часть заданий в хранимом статусе «Отправляется» */}
+                  <td className="num">{s === "SENDING" ? (data.byStatus[s] ?? 0) - data.delayed : (data.byStatus[s] ?? 0)}</td>
                 </tr>
               ))}
+              <tr>
+                <td>Задерживается</td>
+                <td className="num">{data.delayed}</td>
+              </tr>
               <tr className="total">
                 <td>Всего</td>
                 <td className="num">{data.total}</td>

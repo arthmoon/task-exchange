@@ -167,7 +167,8 @@ public class TaskRepository {
     public long count(Query q) {
         List<Object> params = new ArrayList<>();
         String where = where(q, params);
-        return jdbc.sql("select count(*) from task t join delivery d on d.task_id = t.id where " + where)
+        return jdbc.sql("select count(*) from task t join delivery d on d.task_id = t.id "
+                        + "join app_user u on u.id = t.owner_id where " + where)
                 .params(params).query(Long.class).single();
     }
 
@@ -226,13 +227,26 @@ public class TaskRepository {
         }
         if (q.text() != null && !q.text().isBlank()) {
             String text = q.text().trim();
-            if (text.matches("\\d{1,18}")) {
+            String like = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            // оператор и наблюдатель ищут ещё по идентификатору операции (так задание находят по данным
+            // внешней системы) и по инициатору; инициатору сведения об обмене поиском не раскрываются
+            boolean staff = q.ownerId() == null;
+            if (staff && text.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+                where.append(" and t.operation_id = ?");
+                params.add(UUID.fromString(text));
+            } else if (text.matches("\\d{1,18}")) {
                 where.append(" and (t.number = ? or t.recipient ilike ?)");
                 params.add(Long.parseLong(text));
+                params.add(like);
+            } else if (staff) {
+                where.append(" and (t.recipient ilike ? or u.display_name ilike ? or u.login ilike ?)");
+                params.add(like);
+                params.add(like);
+                params.add(like);
             } else {
                 where.append(" and t.recipient ilike ?");
+                params.add(like);
             }
-            params.add("%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
         }
         if (q.attention()) {
             where.append(" and t.status in ('NOT_EXECUTED', 'REJECTED')"

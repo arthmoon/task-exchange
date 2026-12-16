@@ -70,7 +70,12 @@ public class ReconcileService {
         Reply reply = worker.statusCheck(taskId, trigger);
         Task after = tasks.get(taskId);
         Comparison c = compare(before, after, reply);
-        history.technical(taskId, actor, "RECONCILE", "Сверка: " + c.message() + ".");
+        // автоматическая сверка идёт по расписанию: в историю попадает только то, что изменило картину,
+        // иначе у долго исполняемого задания были бы сотни одинаковых записей
+        boolean automatic = History.SYSTEM.equals(actor);
+        if (!automatic || c.verdict() == Verdict.FIXED || c.verdict() == Verdict.MISMATCH) {
+            history.technical(taskId, actor, "RECONCILE", "Сверка: " + c.message() + ".");
+        }
         return c;
     }
 
@@ -108,14 +113,14 @@ public class ReconcileService {
         String msg;
         if (!consistent) {
             v = Verdict.MISMATCH;
-            msg = "у нас «" + label + "», во внешней системе " + s.state() + " — требуется разбор";
+            msg = "у нас «" + label + "», во внешней системе операция " + s.stateLabel() + " — требуется разбор";
         } else if (before.status() != after.status() || before.externalSeq() != after.externalSeq()) {
             v = Verdict.FIXED;
-            msg = "во внешней системе " + s.state() + ", у нас было «" + before.status().label()
+            msg = "во внешней системе операция " + s.stateLabel() + ", у нас было «" + before.status().label()
                     + "» — недостающие сведения применены, теперь «" + label + "»";
         } else {
             v = Verdict.MATCH;
-            msg = "во внешней системе " + s.state() + ", у нас «" + label + "» — расхождения нет";
+            msg = "во внешней системе операция " + s.stateLabel() + ", у нас «" + label + "» — расхождения нет";
         }
         return new Comparison(after.id(), after.number(), before.status().name(), st, label, s.state(), s.seq(),
                 s.executionCount(), v, msg + "; исполнений во внешней системе: " + s.executionCount());

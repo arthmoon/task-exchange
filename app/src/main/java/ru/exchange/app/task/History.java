@@ -25,8 +25,12 @@ public class History {
         events.insert(taskId, actor, type, message, false);
     }
 
-    /** Запись в историю каждого задания, ожидающего отправки (сбой канала и его восстановление). */
-    public void addForWaitingTasks(String type, String message) {
-        events.insertForWaitingTasks(SYSTEM, type, message);
+    /**
+     * Запись в историю каждого задания, ожидающего отправки (сбой канала и его восстановление):
+     * инициатору — обычными словами, оператору — с подробностями о сбое.
+     */
+    public void addForWaitingTasks(String type, String forInitiator, String forOperator) {
+        events.insertForWaitingTasks(SYSTEM, type, forInitiator, true);
+        events.insertForWaitingTasks(SYSTEM, type + "_DETAILS", forOperator, false);
     }
 }

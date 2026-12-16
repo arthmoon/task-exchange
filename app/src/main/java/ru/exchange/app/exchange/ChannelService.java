@@ -89,8 +89,10 @@ public class ChannelService {
                 deliveries.countWaiting());
         channel.block(id, seconds(props.channel().probeInterval()));
         // в истории каждого ожидающего задания видно, что оно ждёт из-за сбоя канала
-        history.addForWaitingTasks("CHANNEL_BLOCKED", "Отправка приостановлена: сбой канала № " + id + " — "
-                + kind.label() + ". Задание будет отправлено автоматически после восстановления.");
+        history.addForWaitingTasks("CHANNEL_BLOCKED",
+                "Отправка приостановлена: нет связи с внешней системой. Задание будет отправлено автоматически "
+                        + "после восстановления.",
+                "Сбой канала № " + id + " — " + kind.label() + ": " + error);
         log.warn("Открыт сбой канала №{}: {} ({})", id, kind, error);
     }
 
@@ -114,13 +116,19 @@ public class ChannelService {
      */
     @Transactional
     public void close(String by, String reason) {
+        close(by, reason, deliveries.countWaiting());
+    }
+
+    /** waited — сколько заданий ждало отправки до пробы: пробное задание к моменту закрытия уже ушло. */
+    @Transactional
+    public void close(String by, String reason, int waited) {
         if (!channel.lockAndCheckBlocked()) {
             return;
         }
-        var id = channel.closeActiveIncident(by, reason, deliveries.countWaiting());
+        var id = channel.closeActiveIncident(by, reason, waited);
         channel.unblock();
-        history.addForWaitingTasks("CHANNEL_RESUMED", "Канал восстановлен"
-                + id.map(i -> " (сбой № " + i + ")").orElse("") + ", отправка возобновлена.");
+        history.addForWaitingTasks("CHANNEL_RESUMED", "Связь с внешней системой восстановлена, отправка возобновлена.",
+                "Сбой канала" + id.map(i -> " № " + i).orElse("") + " закрыт: " + reason);
         deliveries.makeAllDueNow();
         log.info("Сбой канала {} закрыт: {}", id.map(String::valueOf).orElse("—"), reason);
     }
@@ -138,7 +146,7 @@ public class ChannelService {
     public void returnDeferredIfDue() {
         for (Long id : channel.closedAwaitingReturn(seconds(props.channel().returnDeferredAfter()))) {
             int n = problems.returnDeferredAfterIncident(id);
-            channel.markDeferredReturned(id);
+            channel.markDeferredReturned(id, n);
             if (n > 0) {
                 log.info("После сбоя канала №{} в текущие возвращено отложенных проблем: {}", id, n);
             }

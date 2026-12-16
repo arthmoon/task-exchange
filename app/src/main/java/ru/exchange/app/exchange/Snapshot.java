@@ -44,6 +44,26 @@ public record Snapshot(UUID operationId, long seq, String state, String reasonCa
         return v.isString() ? v.asString() : null;
     }
 
+    /** Название состояния словами — так оно показывается людям. */
+    public static String stateLabel(String state) {
+        return switch (state == null ? "" : state) {
+            case "RECEIVED" -> "получена";
+            case "COMPLETED" -> "исполнена";
+            case "FAILED" -> "не исполнена";
+            case "CANCELLED" -> "отменена";
+            default -> String.valueOf(state);
+        };
+    }
+
+    public String stateLabel() {
+        return stateLabel(state);
+    }
+
+    /** Причина без служебного кода — для инициатора. */
+    public String reasonPlain() {
+        return reasonMessage == null || reasonMessage.isBlank() ? "причина не указана" : reasonMessage;
+    }
+
     public String reasonText() {
         String m = reasonMessage == null || reasonMessage.isBlank() ? "причина не указана" : reasonMessage;
         return reasonCode == null ? m : m + " (" + reasonCode + ")";

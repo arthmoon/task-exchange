@@ -206,7 +206,11 @@ export function ChannelPage({ user }: { user: User }) {
                 <td className="num">{i.waitingAtClose ?? i.waitingAtOpen}</td>
                 <td className="small">
                   {i.closedAt ? `${i.closedBy}: ${i.closeReason}` : "—"}
-                  {i.deferredReturnedAt && <div className="muted">Отложенные проблемы возвращены {dateTime(i.deferredReturnedAt)}</div>}
+                  {i.deferredReturnedAt && (i.deferredReturned ?? 0) > 0 && (
+                    <div className="muted">
+                      Отложенных проблем возвращено в текущие: {i.deferredReturned} ({dateTime(i.deferredReturnedAt)})
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}

@@ -24,12 +24,12 @@ public class TaskEventRepository {
     }
 
     /** Одна запись в историю каждого задания, ожидающего отправки. */
-    public void insertForWaitingTasks(String actor, String type, String message) {
+    public void insertForWaitingTasks(String actor, String type, String message, boolean visibleToInitiator) {
         jdbc.sql("""
                         insert into task_event (task_id, actor, type, message, public)
-                        select task_id, ?, ?, ?, true from delivery where state = 'PENDING'
+                        select task_id, ?, ?, ?, ? from delivery where state = 'PENDING'
                         """)
-                .params(actor, type, message).update();
+                .params(actor, type, message, visibleToInitiator).update();
     }
 
     public List<Event> list(UUID taskId, boolean publicOnly) {

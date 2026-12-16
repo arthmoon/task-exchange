@@ -639,3 +639,7 @@ fieldset.plain {
   margin: 0;
   min-width: 0;
 }
+
+.details td {
+  background: #faf9f6;
+}

@@ -96,7 +96,7 @@ public class InboundService {
         if (inbound.alreadyProcessed(eventId, id)) {
             inbound.finish(id, "DUPLICATE", taskId, "Повтор уже полученного сообщения, не применено");
             history.technical(taskId, History.EXTERNAL, "MESSAGE_DUPLICATE",
-                    "Получен повтор сообщения № " + s.seq() + " (" + s.state() + "): не применён.");
+                    "Получен повтор сообщения № " + s.seq() + " («" + s.stateLabel() + "»): не применён.");
             return "DUPLICATE";
         }
         FactApplier.Outcome outcome = facts.apply(task, s, "входящее сообщение");
@@ -117,8 +117,8 @@ public class InboundService {
         inbound.finish(id, "STALE", taskId,
                 "Создано раньше уже применённого состояния № " + task.externalSeq() + ", не применено");
         history.technical(taskId, History.EXTERNAL, "MESSAGE_STALE",
-                "Получено запоздавшее сообщение № " + s.seq() + " (" + s.state()
-                        + "): не применено, актуально состояние № " + task.externalSeq() + ".");
+                "Получено запоздавшее сообщение № " + s.seq() + " («" + s.stateLabel()
+                        + "»): не применено, актуально состояние № " + task.externalSeq() + ".");
         return "STALE";
     }
 }

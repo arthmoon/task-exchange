@@ -68,6 +68,25 @@ export function outcomeLabel(outcome: string | null): string {
   return outcome ? (OUTCOMES[outcome] ?? outcome) : "нет ответа";
 }
 
+const STATES: Record<string, string> = {
+  RECEIVED: "получена",
+  COMPLETED: "исполнена",
+  FAILED: "не исполнена",
+  CANCELLED: "отменена",
+};
+
+/** Состояние операции во внешней системе — словами, как в контракте. */
+export const stateLabel = (v: string | null) => (v ? (STATES[v] ?? v) : "—");
+
+const PROBLEM_ACTIONS: Record<string, string> = {
+  OPENED: "возникла",
+  DEFERRED: "отложена",
+  RETURNED: "возвращена в текущие",
+  CLOSED: "закрыта",
+};
+
+export const problemAction = (v: string) => PROBLEM_ACTIONS[v] ?? v;
+
 const ATTEMPT_KINDS: Record<string, string> = { SUBMIT: "Отправка", CANCEL: "Отмена", STATUS: "Запрос состояния" };
 const TRIGGERS: Record<string, string> = { AUTO: "автоматически", MANUAL: "оператор", RECONCILE: "сверка", PROBE: "проба канала" };
 const DISPOSITIONS: Record<string, string> = {

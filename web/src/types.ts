@@ -22,6 +22,8 @@ export interface TaskExchange {
   attempts: number;
   nextAttemptAt: string | null;
   lastError: string | null;
+  /** Действует сбой канала: отправка приостановлена для всех заданий. */
+  channelBlocked: boolean;
 }
 
 export interface Task {
@@ -116,6 +118,13 @@ export interface Problem {
   closeNote: string | null;
 }
 
+export interface ProblemLogEntry {
+  at: string;
+  actor: string;
+  action: string;
+  note: string;
+}
+
 export interface ProblemList {
   items: Problem[];
   counts: { current: number; deferred: number };
@@ -135,6 +144,8 @@ export interface Incident {
   closeReason: string | null;
   waitingAtClose: number | null;
   deferredReturnedAt: string | null;
+  /** Сколько отложенных проблем вернулось в текущие после сбоя. */
+  deferredReturned: number | null;
 }
 
 export interface Channel {
@@ -149,6 +160,8 @@ export interface Summary {
   problems: { current: number; deferred: number };
   channel: Channel;
   retrying: number;
+  /** Часть заданий в статусе «Отправляется», которая показывается как «Задерживается». */
+  delayed: number;
 }
 
 export interface ReportRow {

@@ -169,6 +169,14 @@ public class DeliveryRepository {
         return jdbc.sql("select count(*) from delivery where state = 'PENDING'").query(Integer.class).single();
     }
 
+    /** Задания в статусе «Отправляется», у которых уже были неудачные попытки. */
+    public long countSendingWithFailures() {
+        return jdbc.sql("""
+                        select count(*) from delivery d join task t on t.id = d.task_id
+                        where t.status = 'SENDING' and d.attempts > 0
+                        """).query(Long.class).single();
+    }
+
     public long countRetrying() {
         return jdbc.sql("select count(*) from delivery where state = 'PENDING' and attempts > 0")
                 .query(Long.class).single();
