@@ -75,7 +75,7 @@ services:
       RESULT_OVERDUE_AFTER: ${RESULT_OVERDUE_AFTER:-60s}
       RECONCILE_INTERVAL: ${RECONCILE_INTERVAL:-30s}
       RETURN_DEFERRED_AFTER: ${RETURN_DEFERRED_AFTER:-20s}
-      # наполнение реестра для замеров: SEED_TASKS=5000 SEED_USERS=20 docker compose up
+      # наполнение реестра для замеров включается файлом docker-compose.load.yml
       SEED_TASKS: ${SEED_TASKS:-0}
       SEED_USERS: ${SEED_USERS:-0}
     ports:

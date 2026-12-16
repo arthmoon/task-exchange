@@ -1,0 +1,37 @@
+# Дополнение к docker-compose.yml: замер производительности (5000 заданий, 20 пользователей).
+# Используется только вместе с основным файлом. Наполнение реестра задано здесь же, поэтому
+# переменные окружения в командах не нужны. Замер идёт на чистых базах:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.load.yml down -v
+#   docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --build app emulator
+#   docker compose -f docker-compose.yml -f docker-compose.load.yml run --rm load
+#
+# Профиль нагрузки и критерии описаны в docs/performance.md.
+
+services:
+  # при запуске приложение доводит реестр до 5000 завершённых заданий и создаёт 20 инициаторов
+  app:
+    environment:
+      SEED_TASKS: 5000
+      SEED_USERS: 20
+
+  load:
+    image: maven:3.9-eclipse-temurin-21
+    working_dir: /src
+    volumes:
+      - .:/src
+      - maven-cache:/root/.m2
+    environment:
+      LOAD: "true"
+      LOAD_SECONDS: ${LOAD_SECONDS:-120}
+      E2E_APP_URL: http://app:8080
+      E2E_EMULATOR_URL: http://emulator:8090
+    command: mvn -B -ntp -pl e2e -am test -Dtest=LoadIT -Dsurefire.failIfNoSpecifiedTests=false
+    depends_on:
+      app:
+        condition: service_healthy
+      emulator:
+        condition: service_healthy
+
+volumes:
+  maven-cache:

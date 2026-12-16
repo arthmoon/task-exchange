@@ -6,7 +6,7 @@
 
 Замер — это тест `LoadIT` в модуле `e2e`. Он работает с запущенными приложением и эмулятором по HTTP, как интерфейс, и ничего не знает об их внутреннем устройстве.
 
-**Данные.** Реестр наполнен 5000 завершённых заданий с историей, распределённых между 22 инициаторами (`SEED_TASKS=5000`, `SEED_USERS=20`). Во время замера к ним добавляются новые задания, которые проходят настоящий обмен с эмулятором.
+**Данные.** Реестр наполнен 5000 завершённых заданий с историей, распределённых между 22 инициаторами (наполнение задано в `docker-compose.load.yml`). Во время замера к ним добавляются новые задания, которые проходят настоящий обмен с эмулятором.
 
 **Пользователи.** 20 одновременно: 16 инициаторов, 3 оператора, 1 наблюдатель. Каждый работает под своей учётной записью (операторы — под одной, как в демонстрационных данных).
 
@@ -31,9 +31,9 @@
 ## Как воспроизвести
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v
-SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build app emulator
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm load
+docker compose -f docker-compose.yml -f docker-compose.load.yml down -v
+docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --build app emulator
+docker compose -f docker-compose.yml -f docker-compose.load.yml run --rm load
 ```
 
 Длительность задаётся переменной `LOAD_SECONDS` (по умолчанию 120), пауза между действиями — `LOAD_THINK_MS`. Таблица результатов печатается в конце и сохраняется в `e2e/target/load-report.md`.

@@ -74,9 +74,9 @@ docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build app
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm e2e
 
 # замер производительности: 5000 заданий, 20 пользователей (на чистых базах)
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v
-SEED_TASKS=5000 SEED_USERS=20 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build app emulator
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm load
+docker compose -f docker-compose.yml -f docker-compose.load.yml down -v
+docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --build app emulator
+docker compose -f docker-compose.yml -f docker-compose.load.yml run --rm load
 ```
 
 В выводе первой команды встречаются две записи уровня ERROR с текстами «Сбой при обращении к внешней системе» и «сбой базы»: это тесты, которые намеренно вызывают сбой и проверяют, что он обработан. Признак успеха — `BUILD SUCCESS` и нули в строках `Failures` и `Errors`.
