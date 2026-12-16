@@ -133,7 +133,13 @@ public class ReconcileService {
     /** По заданиям, принятым в работу, но долго без результата, состояние запрашивается автоматически. */
     @Scheduled(fixedDelay = 2000)
     public void checkOverdue() {
-        if (!props.delivery().enabled() || channel.isBlocked()) {
+        if (props.delivery().enabled()) {
+            checkOverdueNow();
+        }
+    }
+
+    public void checkOverdueNow() {
+        if (channel.isBlocked()) {
             return;
         }
         List<UUID> ids = tasks.claimDueForReconcile(props.reconcile().interval().toMillis() / 1000.0, 50);

@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    url: ${TEST_EMULATOR_DB_URL:jdbc:postgresql://localhost:5433/emulator_test}
+    username: ${TEST_DB_USER:postgres}
+    password: ${TEST_DB_PASSWORD:postgres}
+emulator:
+  workers-enabled: false
+  execution-delay: 0s
+logging:
+  level:
+    ru.exchange: warn

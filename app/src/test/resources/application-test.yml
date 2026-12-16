@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:postgresql://localhost:5433/exchange_test}
+    username: ${TEST_DB_USER:postgres}
+    password: ${TEST_DB_PASSWORD:postgres}
+exchange:
+  delivery:
+    # фоновая доставка выключена: тесты сами вызывают проход обработчика, чтобы порядок событий был определённым
+    enabled: false
+    backoff-base: 1ms
+    backoff-max: 1ms
+    stalled-after-attempts: 3
+    lease: 30s
+  channel:
+    unavailable-after-failures: 5
+    probe-interval: 0s
+    return-deferred-after: 0s
+  reconcile:
+    result-overdue-after: 0s
+    interval: 0s
+logging:
+  level:
+    ru.exchange: warn

@@ -58,8 +58,12 @@ public class AdminController {
             case "normal" -> { }
             case "outage" -> f.unavailable = true;
             case "lost-response" -> {
+                // ответ потерян, а сообщения о состоянии задерживаются: отправитель узнаёт исход
+                // только повторной доставкой
                 f.loseResponse = true;
                 f.remaining = 1;
+                f.resultDelaySeconds = 8;
+                f.lateReceived = true;
             }
             case "duplicate-result" -> f.duplicateResult = true;
             case "delayed-result" -> {
